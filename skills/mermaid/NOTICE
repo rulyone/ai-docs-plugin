@@ -7,3 +7,9 @@ This directory contains a vendored copy of:
 
 The unmodified upstream LICENSE applies. This NOTICE preserves attribution
 to the original author per MIT terms.
+
+Layout note: upstream ships SKILL.md at .claude/skills/mermaid/SKILL.md
+(designed to drop into a project's .claude/ tree). When vendored as a
+plugin skill, SKILL.md and references/ were moved up to this directory so
+Claude Code's plugin loader finds them at skills/mermaid/SKILL.md. No
+file content was modified; only directory structure was flattened.
