@@ -1,0 +1,14 @@
+{
+  "name": "ai-docs",
+  "description": "Generate AI-friendly HTML documents (decks, reports, dashboards) and publish them to GitHub Pages — all via natural-language interactions.",
+  "version": "0.1.0",
+  "license": "MIT",
+  "keywords": [
+    "documentation",
+    "github-pages",
+    "marp",
+    "pandoc",
+    "html",
+    "ai-first"
+  ]
+}
