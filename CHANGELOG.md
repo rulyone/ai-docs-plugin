@@ -6,3 +6,4 @@ All notable changes to this plugin will be documented in this file.
 
 ### Added
 - Initial plugin scaffolding
+- Vendored `mermaid` skill from WH-2099/mermaid-skill (MIT)

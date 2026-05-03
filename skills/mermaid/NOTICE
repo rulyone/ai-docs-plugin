@@ -1,0 +1,9 @@
+This directory contains a vendored copy of:
+
+  mermaid-skill
+  Source:    https://github.com/WH-2099/mermaid-skill
+  License:   MIT (see ./LICENSE)
+  Vendored:  2026-05-03 (upstream commit d3a68bae3efa93367ddbc562e1b8fe03c2f698c7)
+
+The unmodified upstream LICENSE applies. This NOTICE preserves attribution
+to the original author per MIT terms.
