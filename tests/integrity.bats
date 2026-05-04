@@ -139,6 +139,53 @@ declared_agent_skill_refs() {
   fi
 }
 
+@test "create skill description lists both creation AND iteration trigger verbs" {
+  # Why: Claude Code's skill loader uses keyword matching at the activation
+  # layer (per Scott Spence's "Claude Code skills 84→100% activation" study).
+  # If SKILL.md's description omits iteration verbs, prompts like "edit the
+  # X diagram", "remove the Y section", "update the Z plan" silently miss
+  # the skill — the orchestrator falls back to ad-hoc handling and the
+  # agent's iteration workflow becomes unreachable. This was a real
+  # regression we fixed; the test pins the description so it can't slip
+  # back into creation-only.
+  local desc
+  desc="$(awk '
+    BEGIN { c=0 }
+    /^---$/ { c++; if (c==2) exit; next }
+    c==1 && /^description:/ { sub(/^description:[[:space:]]*/, ""); print }
+  ' "$REPO_ROOT/skills/create/SKILL.md")"
+  [ -n "$desc" ] || { echo "no description: in skills/create/SKILL.md frontmatter" >&2; return 1; }
+
+  # Creation verbs (representative subset — we only assert a few must be
+  # present, not that all are listed).
+  local missing_creation=""
+  for verb in create build draft write make generate; do
+    if ! printf '%s' "$desc" | grep -qiE "[\"' ]${verb}[\"' ,)]"; then
+      missing_creation="$missing_creation $verb"
+    fi
+  done
+
+  # Iteration verbs — these are the ones the regression dropped. Assert at
+  # least the four most common are present so a reordering or rephrase that
+  # accidentally drops them gets caught.
+  local missing_iteration=""
+  for verb in edit update modify change; do
+    if ! printf '%s' "$desc" | grep -qiE "[\"' ]${verb}[\"' ,)]"; then
+      missing_iteration="$missing_iteration $verb"
+    fi
+  done
+
+  if [ -n "$missing_creation" ] || [ -n "$missing_iteration" ]; then
+    echo "skills/create/SKILL.md description is missing trigger verbs:" >&2
+    [ -n "$missing_creation" ] && echo "  creation:$missing_creation" >&2
+    [ -n "$missing_iteration" ] && echo "  iteration:$missing_iteration" >&2
+    echo "" >&2
+    echo "Current description:" >&2
+    echo "  $desc" >&2
+    return 1
+  fi
+}
+
 @test "agent frontmatter skills: entries reference an existing skill" {
   # Why: subagents preload sibling skills via a `skills:` list in their
   # frontmatter (per https://code.claude.com/docs/en/sub-agents.md). A typo

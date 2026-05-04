@@ -77,10 +77,9 @@ subagent_type: "ai-docs:ai-docs-builder"
 prompt: |
   BRIEF: <the user's request, verbatim, plus any clarifications gathered>
   DOC_TYPE: deck | report | general  (only if you've already classified)
-  EXISTING: ./<slug>.md           (only for iteration — include the absolute or CWD-relative path to the existing .md so the agent enters its iteration workflow rather than drafting from scratch)
 ```
 
-For iteration, do NOT pre-Read the existing `.md` from the main session — the subagent reads it inside its own context to keep the rendered HTML and intermediate edits out of main agent context. Just pass the path.
+For iteration on an existing doc: include the path or slug of the existing file directly in the BRIEF text (e.g., `BRIEF: edit ./login-flow.md to remove the invalid credentials branch from the sequence diagram`). The subagent's Step 0 detects iteration mode from the combination of an iteration verb and a path/slug reference. Do NOT pre-Read the existing `.md` from the main session — let the subagent do it inside its own context to keep rendered HTML and intermediate edits out of main agent context.
 
 ## After the agent returns
 

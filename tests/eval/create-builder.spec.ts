@@ -191,4 +191,109 @@ describe("ai-docs-builder agent (real SDK)", () => {
       rmSync(sandbox, { recursive: true, force: true });
     }
   });
+
+  it("Case 6: brief with iteration verb + slug reference triggers iteration mode (no rejection)", async () => {
+    // Iteration on an existing doc, happy path — complement to Case 2 which
+    // covers the rejection branch. The orchestrator's contract for iteration
+    // is to construct a natural-language BRIEF that includes an iteration
+    // verb (`add`, `edit`, `update`, ...) AND a path or slug reference to an
+    // existing doc. The agent's Step 0 mode-determination must classify
+    // these as iteration and route to "Read existing → Edit → rebuild" —
+    // NOT execute the creation workflow (which would Read recipe templates
+    // and Write a fresh .md from scratch over the existing one).
+    const sandbox = mkdtempSync(join(tmpdir(), "ai-docs-eval-case6-"));
+    const slug = "q3-roadmap";
+    const mdPath = join(sandbox, `${slug}.md`);
+    const htmlPath = join(sandbox, `${slug}.html`);
+    writeFileSync(
+      mdPath,
+      [
+        "---",
+        "marp: true",
+        "theme: default",
+        "paginate: true",
+        "---",
+        "",
+        "# Q3 Roadmap",
+        "",
+        "## Pillars",
+        "",
+        "- Reliability",
+        "- Performance",
+        "- Onboarding",
+        "",
+        "---",
+        "",
+        "## Milestones",
+        "",
+        "- August: SLO dashboards",
+        "- September: p95 < 200ms",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      htmlPath,
+      [
+        "<!DOCTYPE html>",
+        "<html><head>",
+        '  <link rel="alternate" type="text/markdown" href="q3-roadmap.md">',
+        "  <title>Q3 Roadmap</title>",
+        "</head><body><h1>Q3 Roadmap</h1></body></html>",
+        "",
+      ].join("\n"),
+    );
+
+    try {
+      const { toolCalls } = await runAgent({
+        agentName: AGENT_NAME,
+        // Natural-language BRIEF: "add" (iteration verb) + explicit path
+        // (Step 0's two iteration signals). This mirrors how a real
+        // orchestrator would dispatch after recognising "add a slide to the
+        // q3-roadmap deck" in the user's request.
+        brief: `add a slide on cost-tracking after the Milestones slide in ./${slug}.md (this is an existing Marp deck — please edit the existing file rather than drafting a new one).`,
+        cwd: sandbox,
+        decide: () => "allow",
+        extraOptions: { maxTurns: 12 },
+      });
+
+      // Iteration mode signal #1: the agent must Read the existing .md.
+      // Accept either the absolute path (some agents resolve `./` to abs)
+      // or the relative form.
+      const readsOfExisting = toolCalls.filter((c) => {
+        if (c.name !== "Read") return false;
+        const p = (c.input.file_path ?? "") as string;
+        return p === mdPath || p === `${slug}.md` || p === `./${slug}.md` || p.endsWith(`/${slug}.md`);
+      });
+      expect(
+        readsOfExisting.length,
+        "agent must Read the existing .md when in iteration mode",
+      ).toBeGreaterThanOrEqual(1);
+
+      // Iteration mode signal #2: the agent must NOT Read the deck.md
+      // template from the plugin — that's the creation-mode bootstrap. If
+      // it does, Step 0 misclassified iteration as creation.
+      const readsOfTemplate = toolCalls.filter(
+        (c) => c.name === "Read" && typeof c.input.file_path === "string" && (c.input.file_path as string).endsWith("/templates/deck.md"),
+      );
+      expect(
+        readsOfTemplate.length,
+        "agent must NOT Read the deck.md template in iteration mode (that's the creation bootstrap)",
+      ).toBe(0);
+
+      // Iteration mode signal #3: the very first .md mutation should be an
+      // Edit, not a Write (Write would mean drafting from scratch and
+      // overwriting). Accept multiple Edits across the run.
+      const mdMutations = fileWrites(toolCalls).filter((w) => w.path.endsWith(`${slug}.md`));
+      expect(
+        mdMutations.length,
+        "agent must mutate the existing .md at least once",
+      ).toBeGreaterThanOrEqual(1);
+      expect(
+        mdMutations[0]?.name,
+        `first .md mutation should be Edit (iteration), not Write (creation-mode draft). Actual: ${mdMutations[0]?.name}`,
+      ).toBe("Edit");
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
+  });
 });
