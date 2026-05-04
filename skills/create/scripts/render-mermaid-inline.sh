@@ -67,17 +67,23 @@ for BLOCK in "$WORK_DIR"/block-*.mmd; do
   # changes.
   npx -y -p @mermaid-js/mermaid-cli@latest mmdc -i "$BLOCK" -o "$SVG" -q
   # Strip the XML declaration (Marp inlines this in HTML via --html), strip
-  # explicit width/height, and inject a responsive style that scales the SVG
-  # to fit BOTH the slide's width and height. max-width:100% alone leaves
-  # tall diagrams (sequence diagrams with many actors, large flowcharts)
-  # extending past the bottom of the slide because the auto-computed height
-  # follows the diagram's intrinsic aspect ratio. max-height:70vh caps the
-  # vertical extent at 70% of the viewport height — for 16:9 Marp slides
-  # that's roughly the body area below the title with a healthy margin.
+  # explicit width/height, and inject a style that scales the SVG to fit the
+  # slide.
+  #
+  # Why pixels and not `vh`/`%`:
+  #   Marp renders each slide as <svg viewBox="0 0 1280 720"><foreignObject>
+  #   ...HTML content... </foreignObject></svg>. CSS lengths inside the
+  #   foreignObject are interpreted in the slide's coordinate space (1280x720
+  #   for default 16:9), so `480px` here means 480 slide-units — predictable
+  #   regardless of how the slide is scaled in the browser. `vh` was tried
+  #   first and didn't work: vh measures the BROWSER viewport, not the slide,
+  #   so on a tall window 70vh is far larger than the slide can fit.
+  #   480px = slide_height(720) - top_padding(~80) - bottom_padding(~40)
+  #         - title_height(~120) — leaves a safe body area for the diagram.
   sed -e 's/<?xml[^?]*?>//' \
       -e 's/ width="[^"]*"//' \
       -e 's/ height="[^"]*"//' \
-      -e 's/<svg /<svg style="max-width:100%;max-height:70vh;width:auto;height:auto;display:block;margin:auto;" /' \
+      -e 's/<svg /<svg style="max-width:1100px;max-height:480px;width:auto;height:auto;display:block;margin:auto;" /' \
       "$SVG" > "${SVG}.cleaned"
   mv "${SVG}.cleaned" "$SVG"
 done
