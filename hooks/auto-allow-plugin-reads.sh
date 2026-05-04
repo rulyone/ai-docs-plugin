@@ -11,10 +11,15 @@
 #                             "permissionDecisionReason": "..."}}
 #     The legacy {"decision":"allow"} form is silently ignored by current
 #     Claude Code, so do NOT use it.
-#   exit 1 (or any non-2 non-zero): fall through to normal permission flow.
-#   exit 2: would BLOCK the tool — we never use this; falling through is correct
-#           when our scope-check doesn't match (the user's own deny rules still
-#           apply, and prompts still appear for paths outside the plugin).
+#   exit 0 + empty stdout: NO DECISION. Claude Code falls through to the
+#     normal permission flow exactly as if no hook had run. This is what we
+#     return whenever our scope-check says "this isn't a plugin-internal
+#     file" — the user's own deny rules still apply, and prompts still
+#     appear for paths outside the plugin.
+#   exit 1 (or any non-2 non-zero): SURFACED AS A "non-blocking hook error"
+#     in Claude Code's UI even though it's functionally identical to exit 0
+#     with empty stdout. We avoid it on purpose — exit 0 is the silent path.
+#   exit 2: would BLOCK the tool. We never use this.
 #
 # Scope is intentionally narrow: only Read, only paths under ${CLAUDE_PLUGIN_ROOT}.
 # Bash 3.2 compatible (no `declare -A`, no `mapfile`).
@@ -22,11 +27,11 @@
 set -uo pipefail
 
 plugin_root="${CLAUDE_PLUGIN_ROOT:-}"
-[[ -n "$plugin_root" ]] || exit 1
-[[ -d "$plugin_root" ]] || exit 1
+[[ -n "$plugin_root" ]] || exit 0
+[[ -d "$plugin_root" ]] || exit 0
 
 input="$(cat)"
-[[ -n "$input" ]] || exit 1
+[[ -n "$input" ]] || exit 0
 
 # Extract tool_input.file_path. Prefer jq for correctness; fall back to a
 # best-effort sed match so the hook still works on machines without jq.
@@ -40,7 +45,7 @@ else
   )"
 fi
 
-[[ -n "$file_path" ]] || exit 1
+[[ -n "$file_path" ]] || exit 0
 
 # Resolve to absolute paths for prefix comparison. We accept absolute file_paths
 # verbatim (Claude Code passes absolute paths in tool_input.file_path) and only
@@ -67,6 +72,6 @@ case "$abs_file" in
     exit 0
     ;;
   *)
-    exit 1
+    exit 0
     ;;
 esac

@@ -27,87 +27,86 @@ teardown() { teardown_tmp_test_dir; }
   cmd="/usr/local/bin/some-other-script.sh"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
-  [ -z "$output" ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through for arbitrary bash commands (e.g. ls, cat)" {
   cmd="ls /tmp"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when command chains with &&" {
   cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh doc.md && rm -rf /"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when command uses || " {
   cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh doc.md || echo failed"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when command uses ;" {
   cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh doc.md ; echo done"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when command uses a pipe" {
   cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh doc.md | tee log"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when command uses a redirect (> or 2>&1)" {
   cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh doc.md > /tmp/log.out"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 
   cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh doc.md 2>&1"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when command uses backticks or \$( command substitution )" {
   cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh \`whoami\`"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 
   cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh \$(whoami)"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when wrapped via 'bash <plugin script>' (first token is bash, not the script)" {
   cmd="bash $CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh doc.md"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when CLAUDE_PLUGIN_ROOT is unset" {
   cmd="/some/script.sh foo"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "unset CLAUDE_PLUGIN_ROOT; echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when stdin has no command" {
   input='{"tool_input":{"file_path":"/tmp/x.md"}}'
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "does NOT approve a path that contains the plugin root only as a substring" {
@@ -119,5 +118,5 @@ teardown() { teardown_tmp_test_dir; }
   cmd="$evil_dir/scripts/build.sh doc.md"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }

@@ -22,36 +22,35 @@ teardown() { teardown_tmp_test_dir; }
   [[ "$output" == *'"permissionDecision":"allow"'* ]]
 }
 
-@test "falls through (exit 1) for a path outside CLAUDE_PLUGIN_ROOT" {
+@test "falls through silently (exit 0, empty stdout) for a path outside CLAUDE_PLUGIN_ROOT" {
   outside="/etc/passwd"
   input="{\"tool_input\":{\"file_path\":\"$outside\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
-  [ -z "$output" ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when CLAUDE_PLUGIN_ROOT is unset" {
   inside="$CLAUDE_PLUGIN_ROOT/skills/create/recipes/general-html.md"
   input="{\"tool_input\":{\"file_path\":\"$inside\"}}"
   run bash -c "unset CLAUDE_PLUGIN_ROOT; echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when CLAUDE_PLUGIN_ROOT points at a non-existent dir" {
   input="{\"tool_input\":{\"file_path\":\"/some/file.md\"}}"
   run env CLAUDE_PLUGIN_ROOT=/no/such/dir/here bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when stdin has no file_path" {
   input='{"tool_input":{"command":"ls"}}'
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "falls through when stdin is empty" {
   run bash -c "printf '' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
 @test "approves regardless of jq availability (PATH stripped)" {
@@ -73,5 +72,5 @@ teardown() { teardown_tmp_test_dir; }
   echo "secret" > "$sibling"
   input="{\"tool_input\":{\"file_path\":\"$sibling\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 1 ]
+  [ "$status" -eq 0 ] && [ -z "$output" ]
 }

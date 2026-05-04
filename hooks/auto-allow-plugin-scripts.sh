@@ -21,21 +21,25 @@
 #
 # Behavior contract (per Claude Code hooks reference):
 #   stdin: JSON tool-call envelope; we read .tool_input.command.
-#   exit 0 + canonical hookSpecificOutput JSON: auto-approve.
-#   exit 1 (or any non-2 non-zero): fall through to normal permission flow.
-#   exit 2 would BLOCK the tool — we never use this; falling through is
-#   correct when our scope-check doesn't match.
+#   exit 0 + canonical hookSpecificOutput JSON on stdout: auto-approve.
+#   exit 0 + empty stdout: NO DECISION (fall through to normal permission flow).
+#     Used whenever our scope-check says "this isn't a plugin-internal script
+#     invocation" — the user gets the standard permission prompt.
+#   exit 1: SURFACED AS A "non-blocking hook error" in Claude Code's UI even
+#     though it doesn't block the tool. We avoid it on purpose — exit 0 with
+#     no JSON is the silent fall-through path.
+#   exit 2: would BLOCK the tool. We never use this.
 #
 # Bash 3.2 compatible.
 
 set -uo pipefail
 
 plugin_root="${CLAUDE_PLUGIN_ROOT:-}"
-[[ -n "$plugin_root" ]] || exit 1
-[[ -d "$plugin_root" ]] || exit 1
+[[ -n "$plugin_root" ]] || exit 0
+[[ -d "$plugin_root" ]] || exit 0
 
 input="$(cat)"
-[[ -n "$input" ]] || exit 1
+[[ -n "$input" ]] || exit 0
 
 # Extract tool_input.command. Prefer jq for correctness; fall back to a
 # best-effort sed match so the hook still works on machines without jq.
@@ -49,7 +53,7 @@ else
   )"
 fi
 
-[[ -n "$command_str" ]] || exit 1
+[[ -n "$command_str" ]] || exit 0
 
 # Reject any command that carries shell metacharacters which could chain a
 # second command, redirect output, or substitute a subshell. The list is
@@ -60,13 +64,13 @@ fi
 # The `$(` and `` ` `` patterns are intentionally LITERAL characters used for
 # pattern-match exclusion, NOT command substitution. Single quotes are correct.
 case "$command_str" in
-  *';'*|*'&&'*|*'||'*|*'|'*|*'&'*|*'>'*|*'<'*|*'`'*|*'$('*) exit 1 ;;
+  *';'*|*'&&'*|*'||'*|*'|'*|*'&'*|*'>'*|*'<'*|*'`'*|*'$('*) exit 0 ;;
 esac
 
 # First token = the executable path. Bash word-splitting on spaces is fine
 # here because we already rejected anything fancier above.
 first_token="${command_str%% *}"
-[[ -n "$first_token" ]] || exit 1
+[[ -n "$first_token" ]] || exit 0
 
 # Resolve plugin_root to absolute and strip any trailing slash so the prefix
 # match below is unambiguous (mirrors auto-allow-plugin-reads.sh).
@@ -82,6 +86,6 @@ case "$first_token" in
     exit 0
     ;;
   *)
-    exit 1
+    exit 0
     ;;
 esac
