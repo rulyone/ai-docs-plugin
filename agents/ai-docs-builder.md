@@ -66,7 +66,19 @@ A short (2-3 line) confirmation with the file paths and a one-line summary of wh
 
 ## Diagrams
 
-If the brief mentions a diagram (sequence diagram, flowchart, ER diagram, state machine, architecture diagram, etc.) — embed a Mermaid code block, never ASCII art. The deck recipe (`recipes/marp-decks.md` → "Diagrams") has the syntax and explains how `build-marp.sh` injects client-side rendering. For diagram-type / syntax help, the `mermaid` skill has a detailed reference per diagram type — consult it if you're unsure how to express something.
+If the brief mentions a diagram (sequence diagram, flowchart, ER diagram, state machine, architecture diagram, etc.) — embed a Mermaid code block, never ASCII art. The deck recipe (`recipes/marp-decks.md` → "Diagrams") has the basic syntax and explains how `build-marp.sh` injects client-side rendering.
+
+For diagram-type-specific syntax help, Read the matching reference file from the vendored mermaid skill's docs:
+
+- Sequence diagrams → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/sequenceDiagram.md`
+- Flowcharts → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/flowchart.md`
+- ER diagrams → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/entityRelationshipDiagram.md`
+- State diagrams → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/stateDiagram.md`
+- Class diagrams → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/classDiagram.md`
+- Gantt charts → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/gantt.md`
+- Other types: see the index at `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/SKILL.md` (table maps every supported type to its reference file).
+
+You have direct Read access — the file paths above are inside the plugin root and are auto-approved by the plugin's PreToolUse hook, so no permission prompt fires. Don't try to invoke the `mermaid` skill via the Skill tool — subagents can't activate sibling skills, only Read their files.
 
 ## Iteration on an existing doc
 

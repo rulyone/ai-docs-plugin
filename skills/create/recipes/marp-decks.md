@@ -46,7 +46,7 @@ sequenceDiagram
 
 `build-marp.sh` detects `^```mermaid` blocks in the source and injects a small Mermaid.js bootstrap into the rendered HTML's body — so the diagram renders client-side when the page loads (no build-time dependency on `mmdc` or a custom Marp engine). The Mermaid library is loaded from `cdn.jsdelivr.net` only when at least one mermaid block is present in the source.
 
-When you need diagram help (which type fits, syntax for a specific diagram type), invoke the `mermaid` skill — it has detailed references for all 18 supported diagram types. From the user's perspective they may have already triggered both skills with one prompt ("create a deck with a sequence diagram"); the `mermaid` skill returns syntax + the right code block, the `create` skill embeds it in the deck.
+When you need diagram-type-specific syntax help, Read the matching reference file directly — they're vendored in this plugin at `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md` (e.g., `sequenceDiagram.md`, `flowchart.md`, `entityRelationshipDiagram.md`, `stateDiagram.md`, `classDiagram.md`, `gantt.md`, etc. — see `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/SKILL.md` for the full type-to-file index). Subagents don't get the Skill tool, but they DO have Read access — and these paths are auto-approved by the plugin's PreToolUse hook.
 
 **Do not** fall back to ASCII diagrams. They look bad in slides and they're not parseable by anything downstream.
 
