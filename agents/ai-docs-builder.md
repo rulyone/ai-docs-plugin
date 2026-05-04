@@ -78,13 +78,27 @@ The Write/Edit either succeeded (user accepted) or returned a denial (user rejec
 - **Succeeded:** the user has approved the draft. Continue immediately to Step 6 — do NOT ask "ready to build the HTML?" or otherwise wait for a second confirmation. The accept IS the approval.
 - **Denied / rejected:** STOP and exit. Do NOT retry the Write/Edit in this run, do NOT run the build script, do NOT write any other files. Your final message must NOT start with `Doc saved:` (that prefix is reserved for completion). State that the Write/Edit was declined, name the file, and ask the user a short concrete question (e.g., "what about the structure / dates / scope should I revise?"). The orchestrator will surface your message to the user and re-dispatch you in a new run with their reply baked into the BRIEF.
 
-### Step 6 — Build the HTML
+### Step 6 — Validate Mermaid (if present), then build the HTML
+
+**Phase A — Validate Mermaid blocks first (only if the `.md` contains any):**
+
+If the `.md` you just wrote / edited contains one or more `\`\`\`mermaid` blocks, run the validator BEFORE invoking the full build script:
+
+  `${CLAUDE_PLUGIN_ROOT}/skills/create/scripts/validate-mermaid.sh ./<slug>.md`
+
+This renders each mermaid block via `mmdc` in isolation and exits non-zero on the first failure — giving you a fast, focused error pointing at the offending diagram without first sinking time into marp-cli / pandoc / template work. If validation fails, fix the diagram in the `.md` and re-run the validator until it succeeds. Only THEN proceed to Phase B.
+
+If the `.md` has no mermaid blocks, skip Phase A and go straight to Phase B.
+
+**Phase B — Build the rendered HTML:**
 
 - **Deck**: run `${CLAUDE_PLUGIN_ROOT}/skills/create/scripts/build-marp.sh ./<slug>.md`.
 - **Report**: run `${CLAUDE_PLUGIN_ROOT}/skills/create/scripts/build-pandoc.sh ./<slug>.md`.
 - **General**: NOW write `./<slug>.html` using `${CLAUDE_PLUGIN_ROOT}/skills/create/templates/base.html` as the starting point. Substitute `{{TITLE}}`, `{{SLUG}}`, and `{{CONTENT}}` (where `{{CONTENT}}` is the rendered HTML body derived from the approved `.md`).
 
 **Be patient with the build script — do NOT retry on perceived slowness.** A deck build that contains Mermaid diagrams invokes `mmdc` (mermaid-cli) which downloads Chromium (~150MB) on the very first run on a fresh machine. That single first invocation can take 60–120s with no apparent progress. Subsequent runs are fast. If the build script hasn't returned in two minutes, surface a status message to the user (e.g., "first-time mmdc Chromium download in progress, may take another minute") and wait — do NOT issue a second `Bash` call to the same build script. Re-invoking just adds load and confuses the agent's own state.
+
+Note: Phase A and Phase B both render the same mermaid blocks via `mmdc`. After Phase A succeeds, the second render in Phase B uses the same cached Chromium and takes only a few seconds — the duplicate work is intentional and small.
 
 ### Step 7 — Verify the AI-source link
 
@@ -115,7 +129,7 @@ You arrive at this section because Step 0 detected iteration mode (iteration ver
 3. **If the existing `.md` contains any `\`\`\`mermaid` code block, Read the matching per-type reference at `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md`** before editing. Iteration-time edits to existing diagrams are the most common cause of mmdc renderer errors (especially the `Trying to inactivate an inactive participant (X)` failure when `+`/`-` activation markers leak into multiple `alt`/`else` branches). The reference's "Common pitfall" callouts are short and prevent these failures — see the "## Diagrams" section above for the rationale and the per-type file paths.
 4. **Edit the `.md` in place** per the instruction in the brief.
 5. Branch on the Edit outcome (Step 5 logic from the creation workflow applies): on success, continue; on rejection, stop and ask what to change.
-6. On a successful Edit, re-run the build script for that doc type (or rewrite the `.html` for `general`).
+6. On a successful Edit, **apply Step 6's two-phase Validate-then-Build** from the creation workflow above: if the `.md` contains any `\`\`\`mermaid` blocks, run `validate-mermaid.sh` first and fix any reported errors before invoking the full build script. This is especially important in iteration mode — local edits to existing diagrams (e.g., adding a new `alt`/`else` branch) are the most common source of mmdc renderer failures.
 7. Return the same `Doc saved: ...` confirmation as for creation.
 
 The accept-IS-approval / reject-STOPS rule applies equally to creation and iteration. A rejected Edit means "that's not what I wanted" — don't rebuild against an unwanted change.
