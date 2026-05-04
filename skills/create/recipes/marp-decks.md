@@ -48,6 +48,8 @@ sequenceDiagram
 
 **Cost note:** mmdc's first run downloads Chromium (~150MB, cached after that). Subsequent renders are fast. This is a one-time cost on a developer machine and is acceptable for a doc-generation plugin where decks-with-diagrams is a real use case.
 
+**Dependency footprint:** the only runtime dependency is `npx` (Node 18+) — same as marp-cli. Both `marp-cli` and `mmdc` are fetched on demand by `npx -y`; the pre-processing wrapper itself is pure bash + awk + sed, so end users don't need Python or any other runtime to build a deck with diagrams.
+
 The `ai-docs-builder` subagent (which authors this deck) preloads the `ai-docs:mermaid` skill via its frontmatter `skills:` field, so the agent has the diagram-type index and per-type syntax already in context — no manual file-reads needed for the common types. For the long tail (rarer diagram types like Sankey, requirementDiagram, c4) the agent can still Read `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md` directly.
 
 **Do not** fall back to ASCII diagrams. They look bad in slides and they're not parseable by anything downstream.

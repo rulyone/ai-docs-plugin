@@ -53,7 +53,7 @@ echo "<html><head><title>x</title></head><body><main>x</main></body></html>" > "
   [ "$status" -ne 0 ]
 }
 
-@test "pre-renders mermaid blocks via the python preprocessor when present" {
+@test "pre-renders mermaid blocks to inline SVG via mmdc when present" {
   cat > q2.md <<'MD'
 ---
 marp: true
@@ -65,33 +65,51 @@ sequenceDiagram
   A->>B: hi
 ```
 MD
-  # Stub python3 to act as render-mermaid-inline.py: replace the mermaid fence
-  # with a sentinel that marks "preprocessor was invoked", and write the result
-  # to the output path. Argv: <script-path> <input.md> <output.md>.
-  stub_bin python3 '#!/bin/bash
-sed "s|^\`\`\`mermaid|<svg data-rendered-by-stub=\"true\">|; s|^\`\`\`$|</svg>|" "$2" > "$3"
-'
-  # Stub npx to echo whatever was passed in as input back out as a fake .html.
+  # The script invokes npx for two different tools: marp-cli (with --html and
+  # an .md input) and mmdc (with `-i input.mmd -o output.svg`). This stub
+  # branches on whether `-i` is present to differentiate.
   stub_bin npx '#!/bin/bash
 INPUT=""
 OUT=""
-while [[ "$#" -gt 0 ]]; do
-  case "$1" in
-    -o) OUT="$2"; shift 2 ;;
-    *) [[ "$1" == *.md ]] && INPUT="$1"; shift ;;
+HAS_INPUT_FLAG=false
+prev=""
+for a in "$@"; do
+  case "$a" in
+    -i) HAS_INPUT_FLAG=true ;;
   esac
+  if [ "$prev" = "-o" ]; then OUT="$a"; fi
+  if [ "$prev" = "-i" ]; then INPUT="$a"; fi
+  prev="$a"
 done
-content="$(cat "$INPUT")"
-echo "<html><head><title>x</title></head><body><main>${content}</main></body></html>" > "$OUT"
+if $HAS_INPUT_FLAG; then
+  # mmdc invocation: produce a stub SVG with a sentinel attribute.
+  cat > "$OUT" <<SVG
+<?xml version="1.0"?>
+<svg width="200" height="100"><text data-rendered-by-stub="true">STUB</text></svg>
+SVG
+else
+  # marp invocation: find the input .md and embed its content into a fake .html
+  # so we can assert the preprocessor ran by checking for the stub SVG in the
+  # final HTML.
+  for a in "$@"; do
+    case "$a" in *.md) INPUT="$a"; break ;; esac
+  done
+  {
+    echo "<html><head><title>x</title></head><body><main>"
+    cat "$INPUT"
+    echo "</main></body></html>"
+  } > "$OUT"
+fi
 '
   run "$SCRIPT" q2.md
   [ "$status" -eq 0 ]
-  # The stub-rendered SVG sentinel must appear in the rendered HTML, proving
-  # python3 ran the preprocessor on the .md before marp received it.
+  # The stub SVG must appear in the rendered HTML, proving the preprocessor
+  # extracted the mermaid block, ran mmdc, and substituted the result back
+  # into the .md before marp received it.
   grep -q 'data-rendered-by-stub="true"' q2.html
 }
 
-@test "does NOT call the python preprocessor when source has no mermaid blocks" {
+@test "does NOT invoke mmdc when source has no mermaid blocks" {
   cat > q2.md <<'MD'
 ---
 marp: true
@@ -100,14 +118,21 @@ marp: true
 
 Just a plain slide. No diagrams.
 MD
-  # python3 stub fails loudly if it's invoked — the script should skip the
-  # preprocessor entirely when there are no mermaid blocks.
-  stub_bin python3 '#!/bin/bash
-echo "ERR: python preprocessor invoked for mermaid-free source" >&2
-exit 99
-'
+  # Stub fails loudly if it sees `-i` (the mmdc-distinguishing flag) — the
+  # script should skip the preprocessor entirely when there are no mermaid
+  # blocks, so npx should only ever be called for marp.
   stub_bin npx '#!/bin/bash
-while [[ "$#" -gt 0 ]]; do case "$1" in -o) OUT="$2"; shift 2 ;; *) shift ;; esac; done
+for a in "$@"; do
+  if [ "$a" = "-i" ]; then
+    echo "ERR: mmdc invoked for mermaid-free source" >&2
+    exit 99
+  fi
+done
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then OUT="$a"; fi
+  prev="$a"
+done
 echo "<html><head><title>x</title></head><body><main>plain</main></body></html>" > "$OUT"
 '
   run "$SCRIPT" q2.md

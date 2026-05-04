@@ -29,7 +29,7 @@ SOURCE_FOR_MARP="$INPUT"
 TMP_PROCESSED=""
 if grep -q '^```mermaid' "$INPUT"; then
   TMP_PROCESSED="$(mktemp -t ai-docs-marp.XXXXXX).md"
-  python3 "$HERE/render-mermaid-inline.py" "$INPUT" "$TMP_PROCESSED"
+  "$HERE/render-mermaid-inline.sh" "$INPUT" "$TMP_PROCESSED"
   SOURCE_FOR_MARP="$TMP_PROCESSED"
 fi
 

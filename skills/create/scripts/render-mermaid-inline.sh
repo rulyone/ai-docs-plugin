@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Pre-render mermaid code blocks in a markdown file to inline SVG via mmdc.
+# Pure bash + awk + sed: depends only on `npx` (already required for marp-cli)
+# — no Python or other runtime tools needed.
+#
+# Usage: render-mermaid-inline.sh <input.md> <output.md>
+#
+# Run by build-marp.sh before passing the rewritten markdown to marp-cli, so
+# the resulting HTML contains pre-rendered SVGs and needs no client-side JS.
+#
+# Why build-time, not view-time:
+#   Marp wraps fenced code blocks in <pre is="marp-pre"> custom elements with
+#   data-auto-scaling. A client-side bootstrap that querySelector'd those
+#   blocks and replaced them ended up fighting Marp's bespoke runtime —
+#   diagrams didn't render and slide-nav arrows broke. Build-time rendering
+#   produces plain inline SVG that Marp passes through with --html.
+#
+# Cost: first run of mmdc downloads Chromium (~150MB, cached afterwards).
+# Acceptable for a doc-generation plugin where decks-with-diagrams is a
+# real use case; subsequent renders are fast.
+#
+# Bash 3.2 compatible.
+
+set -euo pipefail
+
+INPUT="${1:?usage: render-mermaid-inline.sh <input.md> <output.md>}"
+OUTPUT="${2:?usage: render-mermaid-inline.sh <input.md> <output.md>}"
+
+WORK_DIR="$(mktemp -d -t ai-docs-mmd.XXXXXX)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+# First pass: extract each ```mermaid block to <work>/block-N.mmd, replace the
+# block in the markdown with a placeholder line. awk does the streaming parse.
+PLACEHOLDER_MD="$WORK_DIR/with-placeholders.md"
+awk -v dir="$WORK_DIR" '
+  BEGIN { in_block = 0; n = 0 }
+  /^```mermaid$/ && !in_block {
+    in_block = 1
+    block_path = dir "/block-" n ".mmd"
+    next
+  }
+  /^```$/ && in_block {
+    in_block = 0
+    close(block_path)
+    print "<!-- AIDOCS_MERMAID_BLOCK_" n " -->"
+    n++
+    next
+  }
+  in_block { print > block_path; next }
+  { print }
+' "$INPUT" > "$PLACEHOLDER_MD"
+
+# Render each extracted block via mmdc, then post-process the SVG.
+for BLOCK in "$WORK_DIR"/block-*.mmd; do
+  [ -e "$BLOCK" ] || break
+  SVG="${BLOCK%.mmd}.svg"
+  npx -y @mermaid-js/mermaid-cli@latest -i "$BLOCK" -o "$SVG" -q >/dev/null 2>&1
+  # Strip the XML declaration (Marp inlines this in HTML via --html), strip
+  # explicit width/height, and inject a responsive style so the SVG downscales
+  # to fit the slide instead of overflowing.
+  sed -e 's/<?xml[^?]*?>//' \
+      -e 's/ width="[^"]*"//' \
+      -e 's/ height="[^"]*"//' \
+      -e 's/<svg /<svg style="max-width:100%;height:auto;display:block;margin:auto;" /' \
+      "$SVG" > "${SVG}.cleaned"
+  mv "${SVG}.cleaned" "$SVG"
+done
+
+# Second pass: substitute placeholders with the rendered SVG content.
+awk -v dir="$WORK_DIR" '
+  /^<!-- AIDOCS_MERMAID_BLOCK_[0-9]+ -->$/ {
+    match($0, /[0-9]+/)
+    n = substr($0, RSTART, RLENGTH)
+    svg_path = dir "/block-" n ".svg"
+    while ((getline line < svg_path) > 0) print line
+    close(svg_path)
+    next
+  }
+  { print }
+' "$PLACEHOLDER_MD" > "$OUTPUT"
