@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# PreToolUse hook: auto-approve `Bash` calls when the command is a direct
+# invocation of a script inside this plugin's own root, so end users aren't
+# prompted to approve every build-marp.sh / build-pandoc.sh / publish.sh
+# invocation the plugin's subagents make.
+#
+# Scope (intentionally narrow):
+#   - The command's FIRST TOKEN must be a path starting with
+#     ${CLAUDE_PLUGIN_ROOT}/. So `script.sh arg1 arg2` qualifies; `bash
+#     script.sh ...` does not (first token is "bash").
+#   - The command must NOT contain ANY shell metacharacters that could
+#     chain or rewrap the call: ; && || | & > < ` $(. So `script.sh foo`
+#     qualifies; `script.sh && rm -rf /` does not, `script.sh 2>&1` does
+#     not, `script.sh > out.log` does not.
+#
+# Trust model: this matches the same delegation as auto-allow-plugin-reads.sh
+# — the user opted into running the plugin's scripts when they installed it.
+# Anything outside that exact shape falls through to normal permission
+# prompts; users can still approve a one-off `script.sh 2>&1` interactively
+# without us widening the auto-approve rule.
+#
+# Behavior contract (per Claude Code hooks reference):
+#   stdin: JSON tool-call envelope; we read .tool_input.command.
+#   exit 0 + canonical hookSpecificOutput JSON: auto-approve.
+#   exit 1 (or any non-2 non-zero): fall through to normal permission flow.
+#   exit 2 would BLOCK the tool — we never use this; falling through is
+#   correct when our scope-check doesn't match.
+#
+# Bash 3.2 compatible.
+
+set -uo pipefail
+
+plugin_root="${CLAUDE_PLUGIN_ROOT:-}"
+[[ -n "$plugin_root" ]] || exit 1
+[[ -d "$plugin_root" ]] || exit 1
+
+input="$(cat)"
+[[ -n "$input" ]] || exit 1
+
+# Extract tool_input.command. Prefer jq for correctness; fall back to a
+# best-effort sed match so the hook still works on machines without jq.
+if command -v jq >/dev/null 2>&1; then
+  command_str="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
+else
+  command_str="$(
+    printf '%s' "$input" \
+      | tr '\n' ' ' \
+      | sed -nE 's/.*"command"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p'
+  )"
+fi
+
+[[ -n "$command_str" ]] || exit 1
+
+# Reject any command that carries shell metacharacters which could chain a
+# second command, redirect output, or substitute a subshell. The list is
+# intentionally exhaustive — we'd rather fall through to a user prompt than
+# auto-approve a clever embedding.
+#
+# shellcheck disable=SC2016
+# The `$(` and `` ` `` patterns are intentionally LITERAL characters used for
+# pattern-match exclusion, NOT command substitution. Single quotes are correct.
+case "$command_str" in
+  *';'*|*'&&'*|*'||'*|*'|'*|*'&'*|*'>'*|*'<'*|*'`'*|*'$('*) exit 1 ;;
+esac
+
+# First token = the executable path. Bash word-splitting on spaces is fine
+# here because we already rejected anything fancier above.
+first_token="${command_str%% *}"
+[[ -n "$first_token" ]] || exit 1
+
+# Resolve plugin_root to absolute and strip any trailing slash so the prefix
+# match below is unambiguous (mirrors auto-allow-plugin-reads.sh).
+case "$plugin_root" in
+  /*) abs_root="$plugin_root" ;;
+  *)  abs_root="$(pwd)/$plugin_root" ;;
+esac
+abs_root="${abs_root%/}"
+
+case "$first_token" in
+  "$abs_root"/*)
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"plugin-internal script invocation"}}\n'
+    exit 0
+    ;;
+  *)
+    exit 1
+    ;;
+esac
