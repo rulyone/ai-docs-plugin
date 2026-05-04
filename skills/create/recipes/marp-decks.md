@@ -29,6 +29,27 @@ paginate: true     # show slide numbers
 - Code blocks render fine; keep them short (10 lines max per slide)
 - Speaker notes go after `<!-- _backgroundColor: white -->` HTML comments — they don't render in slides but are searchable in the source
 
+## Diagrams (Mermaid)
+
+For sequence diagrams, flowcharts, ER diagrams, state machines, etc., write a Mermaid code block — NOT ASCII art:
+
+````markdown
+```mermaid
+sequenceDiagram
+  User->>Frontend: submit credentials
+  Frontend->>Auth: POST /login
+  Auth->>DB: verify password
+  DB-->>Auth: ok
+  Auth-->>Frontend: JWT
+```
+````
+
+`build-marp.sh` detects `^```mermaid` blocks in the source and injects a small Mermaid.js bootstrap into the rendered HTML's body — so the diagram renders client-side when the page loads (no build-time dependency on `mmdc` or a custom Marp engine). The Mermaid library is loaded from `cdn.jsdelivr.net` only when at least one mermaid block is present in the source.
+
+When you need diagram help (which type fits, syntax for a specific diagram type), invoke the `mermaid` skill — it has detailed references for all 18 supported diagram types. From the user's perspective they may have already triggered both skills with one prompt ("create a deck with a sequence diagram"); the `mermaid` skill returns syntax + the right code block, the `create` skill embeds it in the deck.
+
+**Do not** fall back to ASCII diagrams. They look bad in slides and they're not parseable by anything downstream.
+
 ## Slide separator
 
 Use `---` on its own line to separate slides. Don't use `---` inside frontmatter blocks (use `...` to close YAML frontmatter if needed).

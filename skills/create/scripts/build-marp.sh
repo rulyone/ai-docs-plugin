@@ -27,4 +27,35 @@ if ! grep -q 'rel="alternate" type="text/markdown"' "$OUTPUT"; then
   ' "$OUTPUT" > "$TMP" && mv "$TMP" "$OUTPUT"
 fi
 
+# Inject Mermaid client-side rendering if the source contains mermaid code
+# blocks. Marp's renderer emits them as <pre><code class="language-mermaid">...
+# blocks; mermaid.js loaded from a CDN converts those to rendered SVG at view
+# time. CDN load avoids vendoring a 1MB lib for users who don't need it; the
+# script is injected only when the source actually uses mermaid.
+if grep -q '^```mermaid' "$INPUT"; then
+  SCRIPT_TMP="$(mktemp)"
+  cat > "$SCRIPT_TMP" <<'JS'
+<script type="module">
+  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
+  document.querySelectorAll("pre code.language-mermaid").forEach((code) => {
+    const div = document.createElement("div");
+    div.className = "mermaid";
+    div.textContent = code.textContent;
+    code.closest("pre").replaceWith(div);
+  });
+  await mermaid.initialize({ startOnLoad: false, theme: "default" });
+  await mermaid.run();
+</script>
+JS
+  TMP="$(mktemp)"
+  awk -v script_file="$SCRIPT_TMP" '
+    /<\/body>/ {
+      while ((getline line < script_file) > 0) print line
+      close(script_file)
+    }
+    { print }
+  ' "$OUTPUT" > "$TMP" && mv "$TMP" "$OUTPUT"
+  rm -f "$SCRIPT_TMP"
+fi
+
 echo "$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"

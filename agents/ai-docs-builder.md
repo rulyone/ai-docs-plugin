@@ -64,6 +64,10 @@ Confirm `./<slug>.html` contains `<link rel="alternate" type="text/markdown" hre
 
 A short (2-3 line) confirmation with the file paths and a one-line summary of what you produced.
 
+## Diagrams
+
+If the brief mentions a diagram (sequence diagram, flowchart, ER diagram, state machine, architecture diagram, etc.) — embed a Mermaid code block, never ASCII art. The deck recipe (`recipes/marp-decks.md` → "Diagrams") has the syntax and explains how `build-marp.sh` injects client-side rendering. For diagram-type / syntax help, the `mermaid` skill has a detailed reference per diagram type — consult it if you're unsure how to express something.
+
 ## Iteration on an existing doc
 
 If `BRIEF` is an instruction like "make slide 3 more concise", "add a section about X to the postmortem", "change the title to Y" — and a doc already exists at the implied path:
