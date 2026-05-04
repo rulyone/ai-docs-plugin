@@ -54,7 +54,11 @@ awk -v dir="$WORK_DIR" '
 for BLOCK in "$WORK_DIR"/block-*.mmd; do
   [ -e "$BLOCK" ] || break
   SVG="${BLOCK%.mmd}.svg"
-  npx -y @mermaid-js/mermaid-cli@latest -i "$BLOCK" -o "$SVG" -q >/dev/null 2>&1
+  # mmdc emits its progress / errors on stderr; let it flow through so the
+  # caller (and any debugging agent) can see what's happening, especially on
+  # the first run when Chromium is being downloaded (~150MB, can take 1-2 min).
+  # We pass `-q` to silence noisy success logs, but errors still appear.
+  npx -y @mermaid-js/mermaid-cli@latest -i "$BLOCK" -o "$SVG" -q
   # Strip the XML declaration (Marp inlines this in HTML via --html), strip
   # explicit width/height, and inject a responsive style so the SVG downscales
   # to fit the slide instead of overflowing.

@@ -58,6 +58,8 @@ The Write/Edit either succeeded (user accepted) or returned a denial (user rejec
 - **Report**: run `${CLAUDE_PLUGIN_ROOT}/skills/create/scripts/build-pandoc.sh ./<slug>.md`.
 - **General**: NOW write `./<slug>.html` using `${CLAUDE_PLUGIN_ROOT}/skills/create/templates/base.html` as the starting point. Substitute `{{TITLE}}`, `{{SLUG}}`, and `{{CONTENT}}` (where `{{CONTENT}}` is the rendered HTML body derived from the approved `.md`).
 
+**Be patient with the build script — do NOT retry on perceived slowness.** A deck build that contains Mermaid diagrams invokes `mmdc` (mermaid-cli) which downloads Chromium (~150MB) on the very first run on a fresh machine. That single first invocation can take 60–120s with no apparent progress. Subsequent runs are fast. If the build script hasn't returned in two minutes, surface a status message to the user (e.g., "first-time mmdc Chromium download in progress, may take another minute") and wait — do NOT issue a second `Bash` call to the same build script. Re-invoking just adds load and confuses the agent's own state.
+
 ### Step 7 — Verify the AI-source link
 
 Confirm `./<slug>.html` contains `<link rel="alternate" type="text/markdown" href="<slug>.md">`. If missing, Edit it in. (The build scripts already inject this when absent; this is a defensive double-check, mostly relevant for the general-html path where you wrote the HTML by hand.)
