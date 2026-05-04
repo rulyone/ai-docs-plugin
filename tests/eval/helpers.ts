@@ -83,6 +83,10 @@ export async function runAgent(opts: {
       agent: agentName,
       cwd: sandbox,
       canUseTool,
+      // Cap per-test API spend. A normal eval costs a few cents; this stops
+      // a runaway agent loop from quietly spending dollars before maxTurns
+      // catches up. Tests can override via extraOptions if they need more.
+      maxBudgetUsd: 0.5,
       ...extraOptions,
     },
   });
@@ -92,10 +96,19 @@ export async function runAgent(opts: {
   // (no further user input ever arrives, so a paused agent eventually grinds
   // through its turn budget). Catch and continue — the captured tool calls
   // are what the assertions care about.
+  //
+  // We also break explicitly on the first ResultMessage. The SDK docs warn
+  // that the async-for loop does NOT auto-terminate after ResultMessage —
+  // it waits for the transport to close. With a plain string prompt this
+  // usually completes naturally, but explicit break is more robust and is
+  // required if we ever switch to async-iterable input.
   let terminatedReason: "natural" | "max_turns" | string = "natural";
   try {
     for await (const m of q) {
       messages.push(m);
+      if (m.type === "result") {
+        break;
+      }
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
