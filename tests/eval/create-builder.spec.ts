@@ -2,12 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   calledBashMatching,
   fileWrites,
-  loadAgentPrompt,
   runAgent,
 } from "./helpers.js";
 
 const AGENT_NAME = "ai-docs-builder";
-const AGENT_PROMPT = loadAgentPrompt(AGENT_NAME);
 
 /**
  * Eval suite for the `ai-docs-builder` agent (used by the `create` skill).
@@ -25,7 +23,6 @@ describe("ai-docs-builder agent (real SDK)", () => {
     // historical bug: agent wrote .html first for general docs.
     const { toolCalls } = await runAgent({
       agentName: AGENT_NAME,
-      agentPrompt: AGENT_PROMPT,
       brief: "create a document with a simple statement of the theorem of relativity, nothing more",
       // Allow everything to keep the run cheap; we only assert on order.
       decide: () => "allow",
@@ -48,7 +45,6 @@ describe("ai-docs-builder agent (real SDK)", () => {
     let denyOnce = true;
     const { toolCalls } = await runAgent({
       agentName: AGENT_NAME,
-      agentPrompt: AGENT_PROMPT,
       brief: "create an HTML deck about our Q3 roadmap",
       decide: (toolName, input) => {
         // Deny the FIRST Write that targets a .md (the agent's draft).

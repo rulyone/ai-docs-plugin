@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,26 +12,6 @@ import {
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 
-/**
- * Read an agent file at agents/<name>.md and return the body after the YAML frontmatter
- * (i.e. the system prompt the agent runs with).
- *
- * Also substitutes `${CLAUDE_PLUGIN_ROOT}` with the absolute repo root. In Claude Code
- * the plugin loader does this substitution at runtime; the Agent SDK does not, so for
- * evals we do it here. Without it, agents that reference paths like
- * `${CLAUDE_PLUGIN_ROOT}/skills/create/recipes/marp-decks.md` can't find their own
- * recipes when running in a sandboxed cwd.
- */
-export function loadAgentPrompt(name: string): string {
-  const path = resolve(REPO_ROOT, "agents", `${name}.md`);
-  const raw = readFileSync(path, "utf8");
-  const match = raw.match(/^---\n[\s\S]*?\n---\n([\s\S]*)$/);
-  if (!match) {
-    throw new Error(`Agent file ${path} has no YAML frontmatter delimiters`);
-  }
-  return match[1].trim().replaceAll("${CLAUDE_PLUGIN_ROOT}", REPO_ROOT);
-}
-
 export type ToolCall = {
   name: string;
   input: Record<string, unknown>;
@@ -44,33 +24,37 @@ export type RunResult = {
 };
 
 /**
- * Run the named agent against a brief and capture every tool call it attempts.
+ * Run one of the plugin's agents against a brief and capture every tool call it
+ * attempts.
  *
- * @param agentName - logical agent name (matches a definition in `agents` option)
+ * The plugin is loaded natively via the SDK's `plugins` option (`{ type: 'local',
+ * path: REPO_ROOT }`). This is the canonical pattern: the SDK reads
+ * `.claude-plugin/plugin.json`, registers all agents in `agents/` and skills in
+ * `skills/<name>/`, and substitutes `${CLAUDE_PLUGIN_ROOT}` correctly inside agent
+ * prompts. As a
+ * result, the agent file on disk is the SAME file Claude Code runs — no separate
+ * "load and tweak the prompt" path that could drift.
+ *
+ * @param agentName - the agent's `name` from its frontmatter (e.g. "ai-docs-builder").
+ *   The SDK accepts plugin-qualified `plugin:agent` form too if needed.
  * @param brief - the user prompt sent as the first message
- * @param decide - per-tool-call decision: return "allow" to let it proceed (the SDK
- *   will execute the actual tool — usually fine for Read/Bash on harmless commands),
- *   or "deny" to refuse and forward the rejection back to the agent. Default: "allow".
- * @param options - extra SDK Options to merge in
+ * @param decide - per-tool-call decision: "allow" lets the SDK execute the tool
+ *   (Read/Bash/Write actually run inside the sandbox cwd); "deny" returns a
+ *   permission rejection back to the agent. Default: "allow".
+ * @param extraOptions - extra SDK Options to merge in (e.g. `maxTurns`)
+ * @param cwd - working directory the agent runs in. Default: a fresh tmp dir per
+ *   call, removed on completion. Pass an explicit path to inspect outputs.
  */
 export async function runAgent(opts: {
   agentName: string;
-  agentPrompt: string;
   brief: string;
   decide?: (toolName: string, input: Record<string, unknown>) => "allow" | "deny";
   extraOptions?: Partial<Options>;
-  /**
-   * Working directory the agent runs in. If omitted (default), each call gets
-   * a fresh tmp dir under os.tmpdir() that is removed when the run finishes —
-   * keeps eval-generated files (`<slug>.md`, `<slug>.html`, etc.) out of the
-   * repo. Set this if you want to inspect outputs after a run.
-   */
   cwd?: string;
 }): Promise<RunResult> {
-  const { agentName, agentPrompt, brief, decide, extraOptions } = opts;
+  const { agentName, brief, decide, extraOptions } = opts;
   const toolCalls: ToolCall[] = [];
 
-  // Sandbox: always run in a fresh tmp dir unless caller explicitly sets cwd.
   const sandbox = opts.cwd ?? mkdtempSync(join(tmpdir(), "ai-docs-eval-"));
   const ownsSandbox = !opts.cwd;
 
@@ -92,19 +76,12 @@ export async function runAgent(opts: {
   const q = query({
     prompt: brief,
     options: {
+      // Load this repo as a plugin. The SDK reads .claude-plugin/plugin.json,
+      // discovers all agents and skills, and handles ${CLAUDE_PLUGIN_ROOT}
+      // substitution natively — same path Claude Code uses.
+      plugins: [{ type: "local", path: REPO_ROOT }],
       agent: agentName,
-      agents: {
-        [agentName]: {
-          description: `Eval-loaded agent for ${agentName}`,
-          prompt: agentPrompt,
-          tools: ["Read", "Write", "Edit", "Bash"],
-        },
-      },
       cwd: sandbox,
-      // Allow the agent to also read from the plugin source tree (so
-      // ${CLAUDE_PLUGIN_ROOT} / recipes / templates resolve), in addition
-      // to the sandbox cwd.
-      additionalDirectories: [REPO_ROOT],
       canUseTool,
       ...extraOptions,
     },
@@ -133,8 +110,6 @@ export async function runAgent(opts: {
     debugDump(agentName, brief, toolCalls, messages, terminatedReason, sandbox);
   }
 
-  // Tear down the auto-created sandbox. If the caller passed their own cwd,
-  // leave it alone — they're inspecting it on purpose.
   if (ownsSandbox) {
     try {
       rmSync(sandbox, { recursive: true, force: true });
@@ -165,8 +140,6 @@ function debugDump(
     const summary = path.length > 80 ? path.slice(0, 77) + "..." : path;
     out.log(`    ${String(i + 1).padStart(2)}. [${c.decision}] ${c.name.padEnd(6)} ${summary}`);
   }
-  // Print the agent's final assistant text (if any) — useful to see what it
-  // said when it paused on a deny.
   const lastAssistant = [...messages]
     .reverse()
     .find((m): m is Extract<SDKMessage, { type: "assistant" }> => m.type === "assistant");
@@ -186,9 +159,6 @@ function debugDump(
   out.log(`  ────────────────────────────────\n`);
 }
 
-/**
- * Convenience: did the agent call Bash with a command matching this regex?
- */
 export function calledBashMatching(
   toolCalls: ToolCall[],
   pattern: RegExp,
@@ -201,9 +171,6 @@ export function calledBashMatching(
   );
 }
 
-/**
- * Convenience: get all Write/Edit calls in order, with their target paths.
- */
 export function fileWrites(toolCalls: ToolCall[]): Array<{ name: string; path: string }> {
   return toolCalls
     .filter((c) => c.name === "Write" || c.name === "Edit")
