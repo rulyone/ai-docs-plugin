@@ -14,8 +14,26 @@ esac
 
 OUTPUT="${INPUT%.md}.html"
 SLUG="$(basename "${INPUT%.md}")"
+HERE="$(cd "$(dirname "$0")" && pwd)"
 
-npx --yes @marp-team/marp-cli@latest "$INPUT" --html -o "$OUTPUT"
+# If the source contains mermaid code blocks, pre-render them to inline SVG via
+# mmdc (mermaid-cli) before passing the markdown to marp-cli. This is build-
+# time rendering — the resulting HTML contains plain <svg>...</svg> elements
+# that Marp passes through (with --html). View-time rendering was tried first
+# but lost: Marp wraps fenced code blocks in <pre is="marp-pre"> custom
+# elements with auto-scaling, and a client-side bootstrap that replaced those
+# elements ended up fighting Marp's bespoke runtime — diagrams didn't render
+# and slide-nav arrows broke. mmdc's first run downloads Chromium (~150MB,
+# cached after); subsequent renders are fast.
+SOURCE_FOR_MARP="$INPUT"
+TMP_PROCESSED=""
+if grep -q '^```mermaid' "$INPUT"; then
+  TMP_PROCESSED="$(mktemp -t ai-docs-marp.XXXXXX).md"
+  python3 "$HERE/render-mermaid-inline.py" "$INPUT" "$TMP_PROCESSED"
+  SOURCE_FOR_MARP="$TMP_PROCESSED"
+fi
+
+npx --yes @marp-team/marp-cli@latest "$SOURCE_FOR_MARP" --html -o "$OUTPUT"
 
 # Ensure the AI-source link is present (marp does not inject this by default).
 if ! grep -q 'rel="alternate" type="text/markdown"' "$OUTPUT"; then
@@ -27,35 +45,6 @@ if ! grep -q 'rel="alternate" type="text/markdown"' "$OUTPUT"; then
   ' "$OUTPUT" > "$TMP" && mv "$TMP" "$OUTPUT"
 fi
 
-# Inject Mermaid client-side rendering if the source contains mermaid code
-# blocks. Marp's renderer emits them as <pre><code class="language-mermaid">...
-# blocks; mermaid.js loaded from a CDN converts those to rendered SVG at view
-# time. CDN load avoids vendoring a 1MB lib for users who don't need it; the
-# script is injected only when the source actually uses mermaid.
-if grep -q '^```mermaid' "$INPUT"; then
-  SCRIPT_TMP="$(mktemp)"
-  cat > "$SCRIPT_TMP" <<'JS'
-<script type="module">
-  import mermaid from "https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.esm.min.mjs";
-  document.querySelectorAll("pre code.language-mermaid").forEach((code) => {
-    const div = document.createElement("div");
-    div.className = "mermaid";
-    div.textContent = code.textContent;
-    code.closest("pre").replaceWith(div);
-  });
-  await mermaid.initialize({ startOnLoad: false, theme: "default" });
-  await mermaid.run();
-</script>
-JS
-  TMP="$(mktemp)"
-  awk -v script_file="$SCRIPT_TMP" '
-    /<\/body>/ {
-      while ((getline line < script_file) > 0) print line
-      close(script_file)
-    }
-    { print }
-  ' "$OUTPUT" > "$TMP" && mv "$TMP" "$OUTPUT"
-  rm -f "$SCRIPT_TMP"
-fi
+[ -n "$TMP_PROCESSED" ] && rm -f "$TMP_PROCESSED"
 
 echo "$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"

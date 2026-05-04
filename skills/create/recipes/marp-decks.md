@@ -44,7 +44,9 @@ sequenceDiagram
 ```
 ````
 
-`build-marp.sh` detects `^```mermaid` blocks in the source and injects a small Mermaid.js bootstrap into the rendered HTML's body — so the diagram renders client-side when the page loads (no build-time dependency on `mmdc` or a custom Marp engine). The Mermaid library is loaded from `cdn.jsdelivr.net` only when at least one mermaid block is present in the source.
+`build-marp.sh` pre-renders each mermaid block to inline SVG via `mmdc` (`@mermaid-js/mermaid-cli`) BEFORE passing the markdown to marp-cli. This is build-time rendering — the resulting HTML contains plain `<svg>` elements that Marp passes through (with `--html`). View-time rendering via a CDN-loaded mermaid.js was tried first but lost: Marp wraps fenced code blocks in `<pre is="marp-pre">` custom elements with auto-scaling, and a client-side bootstrap that replaced those elements ended up fighting Marp's bespoke runtime — diagrams didn't render and slide-nav arrows broke.
+
+**Cost note:** mmdc's first run downloads Chromium (~150MB, cached after that). Subsequent renders are fast. This is a one-time cost on a developer machine and is acceptable for a doc-generation plugin where decks-with-diagrams is a real use case.
 
 The `ai-docs-builder` subagent (which authors this deck) preloads the `ai-docs:mermaid` skill via its frontmatter `skills:` field, so the agent has the diagram-type index and per-type syntax already in context — no manual file-reads needed for the common types. For the long tail (rarer diagram types like Sankey, requirementDiagram, c4) the agent can still Read `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md` directly.
 
