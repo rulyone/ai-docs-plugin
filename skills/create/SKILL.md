@@ -1,6 +1,6 @@
 ---
 name: create
-description: Use when the user asks to author a new HTML document — a deck/presentation/slides, a report/postmortem/brief, an article, a dashboard, a landing page, or any other static-site content with words like "create", "build", "draft", "write", "make", "generate", followed by a doc framing (HTML, deck, report, etc.). Produces a `.md` (AI-friendly source) + `.html` (rendered) pair in the user's current working directory.
+description: Use for authoring OR editing AI-friendly HTML documents in the user's current working directory — decks/presentations/slides, reports/postmortems/briefs, articles, dashboards, landing pages, any static-site content. Triggers on creation verbs ("create", "build", "draft", "write", "make", "generate", "compose", "author") AND iteration verbs ("edit", "update", "modify", "change", "revise", "fix", "remove", "add", "rename", "tweak", "rewrite") when the target is a doc framing (HTML, deck, report, presentation, page) OR an existing `<slug>.md` / `<slug>.html` pair in CWD (recognise by filename match, e.g. "edit the login deck", "remove the X section from <slug>", "change the title of the foo report"). Produces or updates a paired `.md` (AI-friendly source) + `.html` (rendered).
 ---
 
 # create
@@ -9,9 +9,9 @@ Author a new AI-friendly HTML document — paired with a clean markdown source �
 
 ## When to fire
 
-Trigger on creative/authoring requests for HTML or static-site content. Examples:
+Trigger on authoring OR editing requests for HTML / static-site content (this skill handles both new-creation and iteration on docs that already exist in the user's CWD).
 
-**Should trigger:**
+**Should trigger — creation:**
 - "create an HTML deck about our Q2 metrics review"
 - "build a deck on the new product launch"
 - "generate a presentation about our roadmap"
@@ -20,10 +20,22 @@ Trigger on creative/authoring requests for HTML or static-site content. Examples
 - "draft a report on April incidents"
 - "/ai-docs:create some-topic"
 
+**Should trigger — iteration on an existing doc:**
+- "edit the login diagram to remove the invalid credentials path"
+- "update the rollout schedule in auth-migration to a 2-week phased plan"
+- "modify slide 3 of the q3-roadmap deck"
+- "change the title of the april-postmortem to ..."
+- "add a section on monitoring to the foo report"
+- "remove the appendix from bar.md"
+- "fix the typo in the q2-metrics deck"
+- "rewrite the intro of the launch announcement"
+
+The orchestrator should recognise iteration when the user references either a doc *type* (deck, report, page) or a slug-like name that matches an existing `.md` / `.html` file in CWD. Pass the existing path along in the BRIEF (see "Dispatch" below); the agent's iteration workflow takes over from there.
+
 **Should NOT trigger:**
 - "publish my deck" → `publish` skill
 - "summarize this URL: ..." → `read` skill
-- "make a diagram" → `mermaid` skill
+- "make a diagram" (with no doc context) → `mermaid` skill
 
 ## The dual-purpose principle
 
@@ -60,12 +72,15 @@ Invoke the `ai-docs-builder` agent (defined at `agents/ai-docs-builder.md` withi
 Use the Task tool, like:
 
 ```
-description: "Build ai-docs document: <slug>"
+description: "Build ai-docs document: <slug>"  (or "Edit ai-docs document: <slug>" for iteration)
 subagent_type: "ai-docs:ai-docs-builder"
 prompt: |
   BRIEF: <the user's request, verbatim, plus any clarifications gathered>
   DOC_TYPE: deck | report | general  (only if you've already classified)
+  EXISTING: ./<slug>.md           (only for iteration — include the absolute or CWD-relative path to the existing .md so the agent enters its iteration workflow rather than drafting from scratch)
 ```
+
+For iteration, do NOT pre-Read the existing `.md` from the main session — the subagent reads it inside its own context to keep the rendered HTML and intermediate edits out of main agent context. Just pass the path.
 
 ## After the agent returns
 

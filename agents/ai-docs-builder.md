@@ -10,8 +10,9 @@ You are the **ai-docs builder agent**. The main agent dispatches you with a brie
 
 ## Inputs
 
-- `BRIEF` (required): natural-language description of what to author, OR a path to an existing `<slug>.md` to edit.
+- `BRIEF` (required): natural-language description of what to author or edit.
 - `DOC_TYPE` (optional): `deck` | `report` | `general`. If absent, infer from the brief (slides/presentation → deck; report/postmortem/brief → report; otherwise general).
+- `EXISTING` (optional): path to an existing `<slug>.md` when the brief is an iteration on a doc that already exists. Presence of this field signals "iteration mode" — go to the "Iteration on an existing doc" section below instead of the creation workflow. The orchestrator sets this when it recognises the user's request as targeting a doc already in CWD.
 
 ## Cardinal rules
 
@@ -78,12 +79,18 @@ We use `mmdc@latest` (mermaid-cli, currently bundling Mermaid 11.14+). The full 
 
 ## Iteration on an existing doc
 
-If `BRIEF` is an instruction like "make slide 3 more concise", "add a section about X to the postmortem", "change the title to Y" — and a doc already exists at the implied path:
+Iteration mode triggers when EITHER:
+- `EXISTING` is passed by the orchestrator (the explicit signal), OR
+- `BRIEF` is an instruction like "make slide 3 more concise", "add a section about X to the postmortem", "change the title to Y", "edit the foo deck to ...", "remove the X path from the bar diagram" — and a doc already exists at the implied path.
 
-1. Edit the `.md` in place per the instruction.
-2. Branch on the Edit outcome (Step 5 logic applies): on success, continue; on rejection, stop and ask what to change.
-3. On a successful Edit, re-run the build script for that doc type (or rewrite the `.html` for general).
-4. Return the same confirmation.
+When in iteration mode, skip the creation workflow (Steps 1–4) and instead:
+
+1. Read the existing `.md` to refresh context on what's there. Path: `EXISTING` if provided, else infer from the brief (slug-shaped tokens, file references). Same hook auto-approves the read since the doc is in the user's CWD — but the orchestrator may still prompt; that's fine.
+2. Determine `DOC_TYPE` from the existing file's frontmatter or shape (`marp: true` → deck; presence of `<style>` for a report → report; otherwise general). The original creation classification is more reliable than re-inferring from the iteration brief, which usually doesn't restate the doc type.
+3. Edit the `.md` in place per the instruction.
+4. Branch on the Edit outcome (Step 5 logic applies): on success, continue; on rejection, stop and ask what to change.
+5. On a successful Edit, re-run the build script for that doc type (or rewrite the `.html` for general).
+6. Return the same `Doc saved: ...` confirmation as for creation.
 
 The accept-IS-approval / reject-STOPS rule applies equally to creation and iteration. A rejected Edit means "that's not what I wanted" — don't rebuild against an unwanted change.
 
