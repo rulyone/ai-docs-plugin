@@ -1,0 +1,18 @@
+{
+  "name": "ai-docs",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Dev tooling (TypeScript evals via @anthropic-ai/claude-agent-sdk + vitest) for the ai-docs Claude Code plugin. The plugin itself is consumed via Claude Code's plugin loader; this package.json exists only for evals.",
+  "type": "module",
+  "scripts": {
+    "eval": "vitest run --config vitest.config.ts",
+    "eval:watch": "vitest --config vitest.config.ts"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.2.126",
+    "@types/node": "^25.6.0",
+    "typescript": "^6.0.3",
+    "vitest": "^4.1.5"
+  }
+}
