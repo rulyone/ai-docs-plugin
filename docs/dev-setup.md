@@ -63,14 +63,19 @@ npm install
 Run all evals:
 
 ```bash
-npm run eval
+npm run eval                 # default reporter (compact)
+npm run eval:verbose         # show each test name + duration as it runs
+npm run eval:debug           # verbose + DEBUG_EVAL=1 (prints captured tool sequence + final agent text per case)
 ```
 
 Run only one file or one case:
 
 ```bash
 npx vitest run tests/eval/create-builder.spec.ts -t "Case 1"
+DEBUG_EVAL=1 npx vitest run tests/eval/create-builder.spec.ts -t "Case 1"  # with debug dump
 ```
+
+`DEBUG_EVAL=1` triggers a `console.log` per-test dump showing: termination reason (`natural` vs `max_turns`), every captured tool call (in order, with allow/deny decision), and the agent's final assistant text. Useful when debugging why an assertion fails — you can see exactly what the agent did instead of guessing.
 
 Eval files live at `tests/eval/<name>.spec.ts` and use the helpers in `tests/eval/helpers.ts` (`loadAgentPrompt`, `runAgent`, `calledBashMatching`, `fileWrites`). The harness wraps the SDK's `query()` with a `canUseTool` interceptor that records every tool call and (optionally) returns `behavior: 'deny'` to simulate user rejection — letting tests assert on the agent's runtime tool sequence rather than just its stated reasoning.
 

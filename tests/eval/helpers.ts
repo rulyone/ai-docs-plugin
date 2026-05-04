@@ -92,6 +92,7 @@ export async function runAgent(opts: {
   // (no further user input ever arrives, so a paused agent eventually grinds
   // through its turn budget). Catch and continue — the captured tool calls
   // are what the assertions care about.
+  let terminatedReason: "natural" | "max_turns" | string = "natural";
   try {
     for await (const m of q) {
       messages.push(m);
@@ -99,13 +100,55 @@ export async function runAgent(opts: {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (/max(imum)? (number of )?turns|max_turns/i.test(msg)) {
-      // Expected — agent ran out of turns. Captured toolCalls are still valid.
+      terminatedReason = "max_turns";
     } else {
       throw err;
     }
   }
 
+  if (process.env.DEBUG_EVAL) {
+    debugDump(agentName, brief, toolCalls, messages, terminatedReason);
+  }
+
   return { toolCalls, messages };
+}
+
+function debugDump(
+  agentName: string,
+  brief: string,
+  toolCalls: ToolCall[],
+  messages: SDKMessage[],
+  terminatedReason: string,
+): void {
+  const out = console;
+  out.log(`\n  ──── DEBUG_EVAL: ${agentName} ────`);
+  out.log(`  brief: ${brief}`);
+  out.log(`  terminated: ${terminatedReason}`);
+  out.log(`  tool calls (${toolCalls.length}):`);
+  for (const [i, c] of toolCalls.entries()) {
+    const path = (c.input.file_path ?? c.input.path ?? c.input.command ?? "") as string;
+    const summary = path.length > 80 ? path.slice(0, 77) + "..." : path;
+    out.log(`    ${String(i + 1).padStart(2)}. [${c.decision}] ${c.name.padEnd(6)} ${summary}`);
+  }
+  // Print the agent's final assistant text (if any) — useful to see what it
+  // said when it paused on a deny.
+  const lastAssistant = [...messages]
+    .reverse()
+    .find((m): m is Extract<SDKMessage, { type: "assistant" }> => m.type === "assistant");
+  const content = lastAssistant?.message?.content;
+  const lastAssistantText = Array.isArray(content)
+    ? content
+        .filter((b: { type: string }) => b.type === "text")
+        .map((b: { type: string; text?: string }) => b.text ?? "")
+        .join("\n")
+    : "";
+  if (lastAssistantText) {
+    const trimmed = lastAssistantText.length > 400
+      ? lastAssistantText.slice(0, 397) + "..."
+      : lastAssistantText;
+    out.log(`  final agent text:\n    ${trimmed.replace(/\n/g, "\n    ")}`);
+  }
+  out.log(`  ────────────────────────────────\n`);
 }
 
 /**

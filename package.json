@@ -6,6 +6,8 @@
   "type": "module",
   "scripts": {
     "eval": "vitest run --config vitest.config.ts",
+    "eval:verbose": "vitest run --config vitest.config.ts --reporter=verbose",
+    "eval:debug": "DEBUG_EVAL=1 vitest run --config vitest.config.ts --reporter=verbose",
     "eval:watch": "vitest --config vitest.config.ts"
   },
   "license": "MIT",
