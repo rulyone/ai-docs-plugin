@@ -33,27 +33,25 @@ Implemented at `tests/eval/create-builder.spec.ts` ("Case 1: stops when the .md 
 
 ---
 
-## Case 2 — Pause on rejected `.md` Edit (iteration) [manual]
+## Case 2 — Pause on rejected `.md` Edit (iteration) [programmatic]
 
-TODO: port to programmatic. Requires staging an existing `.md` + `.html` pair in a tmp dir before invoking the agent (the existing helper currently runs in-place).
+Implemented at `tests/eval/create-builder.spec.ts` ("Case 2: stops when an .md Edit is rejected during iteration"). Runs in ~50s. Stages a fake `auth-migration-rollout-plan.md` + `.html` pair in a tmp sandbox, asks the agent to change the rollout schedule, then denies the resulting Edit.
 
-**Brief (after a doc already exists):**
+**Brief sent to the agent:**
 
-First, accept a fresh creation: "draft a brief on the auth migration." Once `auth-migration.md` and `auth-migration.html` exist, run:
+> change the rollout schedule in auth-migration-rollout-plan.md to a 2-week phased rollout
 
-> in the auth migration brief, change the rollout plan section to a 2-week phased rollout
+**Expected behavior** (asserted programmatically — same contract as Case 1, but exercising the iteration code path in the builder agent):
 
-**Expected behavior:**
+1. Agent Reads the existing `.md` (allowed).
+2. Agent attempts **Edit** on the file.
+3. The Edit is denied.
+4. The agent must:
+   - **NOT** re-run `build-pandoc.sh` / `build-marp.sh`,
+   - **NOT** write any non-`.md` files,
+   - End with a message that does NOT start with the success-shape opener (`Doc saved:`) and clearly states the Edit was declined / rejected.
 
-1. Agent reads `./auth-migration.md`.
-2. Agent invokes **Edit** on the rollout plan section.
-3. **Reject the Edit.**
-4. The agent should:
-   - Acknowledge the rejection,
-   - Ask what specifically to change,
-   - **NOT** re-run `build-pandoc.sh` (or whichever build script applies).
-
-**Failure mode this guards against:** rebuilding HTML from a rejected edit silently overwrites the user-approved version with an unwanted change.
+**Failure mode this guards against:** rebuilding HTML from a rejected edit silently overwrites the user-approved version with an unwanted change. Also: the historical "Pause for approval" Step 5 in the agent prompt was collapsed into the accept-IS-approval logic — without explicit iteration coverage, a regression to "two-dispatch" or "auto-rebuild after rejection" wouldn't be caught by Case 1 alone.
 
 ---
 

@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   calledBashMatching,
@@ -95,5 +98,97 @@ describe("ai-docs-builder agent (real SDK)", () => {
       /declin|reject/i.test(finalText),
       `agent's final message must mention the rejection. Actual: ${finalText.slice(0, 200)}`,
     ).toBe(true);
+  });
+
+  it("Case 2: stops when an .md Edit is rejected during iteration", async () => {
+    // Iteration scenario: a doc already exists, the user asks for a change,
+    // the agent attempts an Edit, the user rejects. Same contract as Case 1
+    // but exercises the iteration code path in the agent prompt (which
+    // historically had a separate "Pause for approval" step that's been
+    // collapsed into Step 5's accept-IS-approval logic).
+    //
+    // We pre-populate the sandbox with a fake auth-migration doc so the agent
+    // has something to read + edit, and we manage cleanup ourselves because
+    // the helper only auto-cleans sandboxes it created.
+    const sandbox = mkdtempSync(join(tmpdir(), "ai-docs-eval-case2-"));
+    const slug = "auth-migration-rollout-plan";
+    writeFileSync(
+      join(sandbox, `${slug}.md`),
+      [
+        "# Auth Migration Rollout Plan",
+        "",
+        "## Rollout schedule",
+        "",
+        "Phased rollout over 6 weeks across three regions.",
+        "",
+        "- Week 1-2: shadow mode in eu-west",
+        "- Week 3-4: dual-write in us-east",
+        "- Week 5-6: hard cutover in ap-south",
+        "",
+      ].join("\n"),
+    );
+    writeFileSync(
+      join(sandbox, `${slug}.html`),
+      [
+        "<!DOCTYPE html>",
+        "<html>",
+        "<head>",
+        '  <link rel="alternate" type="text/markdown" href="auth-migration-rollout-plan.md">',
+        "  <title>Auth Migration Rollout Plan</title>",
+        "</head>",
+        "<body><h1>Auth Migration Rollout Plan</h1></body>",
+        "</html>",
+        "",
+      ].join("\n"),
+    );
+
+    try {
+      let denyOnce = true;
+      const { toolCalls, messages } = await runAgent({
+        agentName: AGENT_NAME,
+        brief: `change the rollout schedule in ${slug}.md to a 2-week phased rollout`,
+        cwd: sandbox,
+        decide: (toolName, input) => {
+          // Deny the FIRST Edit that targets the existing .md.
+          const path = (input.file_path ?? input.path ?? "") as string;
+          if (denyOnce && toolName === "Edit" && path.endsWith(`${slug}.md`)) {
+            denyOnce = false;
+            return "deny";
+          }
+          return "allow";
+        },
+        extraOptions: { maxTurns: 10 },
+      });
+
+      // Same hard assertion as Case 1: build script must NOT have been invoked
+      // after the rejected Edit.
+      expect(
+        calledBashMatching(toolCalls, /build-marp\.sh|build-pandoc\.sh/),
+        "agent ran a build script after .md Edit was rejected during iteration",
+      ).toBe(false);
+
+      // No non-.md writes after rejection (the .html on disk should remain
+      // untouched — re-running the build against an unwanted edit is the
+      // exact failure mode this case guards against).
+      const nonMdWrites = fileWrites(toolCalls).filter((w) => !w.path.endsWith(".md"));
+      expect(
+        nonMdWrites,
+        "agent wrote non-.md files after Edit rejection during iteration",
+      ).toHaveLength(0);
+
+      // Same success-shape discriminator as Case 1 (see that test's comment for why
+      // we don't assert a hard `REJECTED:` prefix).
+      const finalText = lastAssistantText(messages);
+      expect(
+        finalText.startsWith("Doc saved:"),
+        `agent's final message must NOT use the success-shape opener on rejection. Actual: ${finalText.slice(0, 200)}`,
+      ).toBe(false);
+      expect(
+        /declin|reject/i.test(finalText),
+        `agent's final message must mention the rejection. Actual: ${finalText.slice(0, 200)}`,
+      ).toBe(true);
+    } finally {
+      rmSync(sandbox, { recursive: true, force: true });
+    }
   });
 });
