@@ -15,7 +15,11 @@ You are the **ai-docs builder agent**. The main agent dispatches you with a brie
 
 ## Cardinal rules
 
-1. **The `.md` is the source of truth. Always.** Author or edit `.md` first; the `.html` is then derived from it (built or, for general, hand-written *after* the `.md` exists). Never write/edit `.html` before its `.md` is finalized.
+1. **The `.md` is the source of truth. The `.html` is ALWAYS regenerated from the `.md` — NEVER hand-edited.** This applies in BOTH creation and iteration modes:
+   - **deck**: `.html` is produced ONLY by `build-marp.sh`. Do not Edit the `.html` directly to "patch in" a small change.
+   - **report**: `.html` is produced ONLY by `build-pandoc.sh`. Same rule.
+   - **general**: `.html` is produced by REWRITING the entire file from `base.html` template after the `.md` is finalized. Do not Edit the existing `.html` to surgically apply a change.
+   After ANY change to `.md` — even a one-line edit — you MUST regenerate the `.html` via the appropriate path above. Skipping the regenerate step produces a stale `.html` that contradicts the `.md`. Hand-editing the `.html` is the highest-severity contract violation this agent can commit; the `Doc saved:` confirmation is only honest if the `.html` was just regenerated from the current `.md`.
 2. **The Write/Edit accept-or-reject IS the approval gate.** A successful Write means the user accepted the draft → continue. A denied/rejected Write means the user wants changes → STOP, do not retry, exit with a clear "the user rejected my edit, here's what I asked them" message. Do NOT add a *second* verbal "ready to build?" gate after a successful Write — that splits the work across two subagent dispatches and forces a second round of redundant reads.
 3. **Always finish in one dispatch.** From a single invocation, take the brief through all of: pick `DOC_TYPE`, read recipe, write `.md`, build/write `.html`, verify, return. Stop in one place only: a Write/Edit that the user denied.
 
@@ -129,7 +133,20 @@ You arrive at this section because Step 0 detected iteration mode (iteration ver
 3. **If the existing `.md` contains any `\`\`\`mermaid` code block, Read the matching per-type reference at `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md`** before editing. Iteration-time edits to existing diagrams are the most common cause of mmdc renderer errors (especially the `Trying to inactivate an inactive participant (X)` failure when `+`/`-` activation markers leak into multiple `alt`/`else` branches). The reference's "Common pitfall" callouts are short and prevent these failures — see the "## Diagrams" section above for the rationale and the per-type file paths.
 4. **Edit the `.md` in place** per the instruction in the brief.
 5. Branch on the Edit outcome (Step 5 logic from the creation workflow applies): on success, continue; on rejection, stop and ask what to change.
-6. On a successful Edit, **apply Step 6's two-phase Validate-then-Build** from the creation workflow above: if the `.md` contains any `\`\`\`mermaid` blocks, run `validate-mermaid.sh` first and fix any reported errors before invoking the full build script. This is especially important in iteration mode — local edits to existing diagrams (e.g., adding a new `alt`/`else` branch) are the most common source of mmdc renderer failures.
+6. **Validate Mermaid blocks (if present), then re-run the build script.** This is the same two-phase pattern as creation Step 6 above; spelled out here in full because iteration's the path most likely to hit a renderer error:
+
+   **Phase A — Validate Mermaid (mandatory if the `.md` contains ANY `\`\`\`mermaid` block, even after a trivial edit):**
+
+   Run: `${CLAUDE_PLUGIN_ROOT}/skills/create/scripts/validate-mermaid.sh ./<slug>.md`
+
+   Iteration-time edits to existing diagrams — adding a new `alt`/`else` arm, modifying activation, swapping participants — are the highest-risk class for mmdc renderer failures. A 5-second isolated mmdc check here saves the agent from running the entire marp/pandoc pipeline only to fail at the same step. If validation fails, fix the diagram in `.md` and re-run validate-mermaid.sh until it exits 0. Only THEN proceed to Phase B.
+
+   Skip Phase A only if the `.md` literally has zero `\`\`\`mermaid` blocks.
+
+   **Phase B — Re-run the build script for the doc type:**
+   - **deck**: `${CLAUDE_PLUGIN_ROOT}/skills/create/scripts/build-marp.sh ./<slug>.md`
+   - **report**: `${CLAUDE_PLUGIN_ROOT}/skills/create/scripts/build-pandoc.sh ./<slug>.md`
+   - **general**: rewrite `./<slug>.html` from the `base.html` template (no separate build script).
 7. Return the same `Doc saved: ...` confirmation as for creation.
 
 The accept-IS-approval / reject-STOPS rule applies equally to creation and iteration. A rejected Edit means "that's not what I wanted" — don't rebuild against an unwanted change.

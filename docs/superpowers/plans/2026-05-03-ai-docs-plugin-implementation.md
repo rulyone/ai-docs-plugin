@@ -3450,3 +3450,30 @@ Tasks deferred from the v0.1.0 cut. Pick up after the v0.1.0 tag ships.
 - `tests/eval/activation/<name>.spec.ts` (or `.sh` — TBD when implementing) drives `claude -p` against the corpus.
 - New `npm run eval:activation` script. Documented in `docs/dev-setup.md` next to the existing `npm run eval` block, with a clear note that it costs API tokens and runs slower (~2-5 min for the full corpus).
 - Case 5 from `skills/create/evals/regression-cases.md` graduates from `[manual — skill-level]` to `[programmatic]`.
+
+### F2 — Auto-build hook for ai-docs `.md` edits
+
+**Why:** Case 7 in `skills/create/evals/regression-cases.md` documents an LLM compliance limit we hit during Phase 3 testing — the `ai-docs-builder` agent reliably skips the build pipeline (`validate-mermaid.sh` + `build-marp.sh` / `build-pandoc.sh`) when iterating on small edits, even with Cardinal Rule 1 calling that out as the highest-severity contract violation. Three iterations of progressively more explicit prompt engineering all failed; the agent treats build invocation as optional in iteration mode. Result: the on-disk `.html` goes stale relative to the `.md`, and the agent's `Doc saved:` confirmation is dishonest.
+
+Prompt-only enforcement of "always run the build" won't get to 100%. The right fix is to take the agent out of the loop entirely.
+
+**Approach:** add a PostToolUse hook (matcher `Edit|Write`) at `hooks/auto-build-on-md-edit.sh` that:
+
+1. Reads the tool-call envelope (the `tool_input.file_path`).
+2. Checks: is the path a `.md` in a CWD that also contains a paired `.html`? (i.e., this looks like an ai-docs deck/report/general doc, not a random markdown file.)
+3. If yes, infers doc type from the `.md` (frontmatter `marp: true` → deck; presence of pandoc-style header → report; otherwise general).
+4. Invokes the matching build script (`build-marp.sh` / `build-pandoc.sh`) — or for `general`, regenerates `.html` from `base.html`.
+5. The agent never has to think about it; the rebuild happens automatically after every accepted Edit/Write to a doc `.md`.
+
+**Bats coverage:** mirror the existing hook tests (`tests/hooks/auto-allow-plugin-reads.bats`, `auto-allow-plugin-scripts.bats`). Stub the build scripts to capture invocation, assert the hook fires with the right script for each doc type, doesn't fire for unrelated `.md` files.
+
+**Programmatic eval:** with the hook in place, Case 7 in `regression-cases.md` becomes testable — assert that after the agent edits the `.md`, the `.html` mtime is newer than the `.md` mtime (hook successfully rebuilt). Or assert specific build-script invocations appear in a hook-fire log.
+
+**Out of scope:** auto-build during creation. Creation already runs the build via the agent workflow's Step 6, which the agent IS reliable on (Case 1 / 3 prove it). The hook's job is iteration-mode safety only — fire on edits to existing `.md` files, not on fresh writes.
+
+**Acceptance:**
+
+- `hooks/auto-build-on-md-edit.sh` + `hooks/hooks.json` updated to register it.
+- `tests/hooks/auto-build-on-md-edit.bats` covers fire/no-fire conditions.
+- Case 7 in `skills/create/evals/regression-cases.md` graduates from `[manual — LLM compliance edge]` to `[programmatic]`, with a reinstated programmatic test that asserts the rebuild happened.
+- Cardinal Rule 1 in `agents/ai-docs-builder.md` can be relaxed: still says "don't hand-edit `.html`" but loses the "you MUST regenerate" emphasis since the hook now guarantees it.

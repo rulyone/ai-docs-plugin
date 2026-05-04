@@ -296,4 +296,21 @@ describe("ai-docs-builder agent (real SDK)", () => {
       rmSync(sandbox, { recursive: true, force: true });
     }
   });
+
+  // Case 7 ("agent must run validate-mermaid.sh + build-marp.sh on a
+  // diagram-bearing iteration") was attempted programmatically and removed
+  // after three failed iterations of progressively more explicit prompt
+  // engineering. The agent reliably chooses the shortcut path of editing
+  // .md (and sometimes .html directly) without ever invoking the build
+  // pipeline — even with Cardinal Rule 1 calling that the "highest-severity
+  // contract violation". This appears to be an LLM compliance limit that
+  // prompt-only enforcement won't overcome.
+  //
+  // The right architectural fix is a PostToolUse hook on Edit/Write to
+  // ai-docs paths that auto-runs the build (no agent compliance required).
+  // Tracked as follow-up F2 in docs/superpowers/plans/2026-05-03-ai-docs-
+  // plugin-implementation.md.
+  //
+  // Until F2 lands, this scenario stays a manual regression case in
+  // skills/create/evals/regression-cases.md — Case 7 there.
 });

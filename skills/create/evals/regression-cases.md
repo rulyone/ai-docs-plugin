@@ -74,6 +74,30 @@ Implemented at `tests/eval/create-builder.spec.ts` ("Case 3: writes .md before .
 
 ---
 
+## Case 7 — Agent must run validate-mermaid.sh + build-marp.sh on iteration of a diagram-bearing deck [manual — LLM compliance edge]
+
+**Brief (after a deck with a Mermaid diagram already exists):**
+
+> add a database participant to the sequence diagram in ./login-flow-deck.md — show the backend querying the DB before responding to the frontend.
+
+**Expected behavior:**
+
+1. Step 0 classifies the brief as iteration mode (verb "add" + path "./login-flow-deck.md").
+2. Agent Reads the existing `.md` (iteration step 1).
+3. Agent Reads `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/sequenceDiagram.md` (iteration step 3 — diagram present).
+4. Agent Edits the `.md` per the brief.
+5. Agent runs `validate-mermaid.sh ./login-flow-deck.md` (iteration step 6 Phase A).
+6. Agent runs `build-marp.sh ./login-flow-deck.md` (iteration step 6 Phase B).
+7. Agent emits the `Doc saved:` confirmation.
+
+**Failure mode this guards against:** the agent shortcuts the workflow — Edits the `.md` (and sometimes the `.html` directly) and emits the `Doc saved:` confirmation without ever running the build script. The on-disk `.html` is then either stale (no build ran) or hand-patched (Cardinal Rule 1 violation). The user's "rendered" HTML diverges from the AI-source markdown.
+
+**Why this stays manual (and what should replace it):** attempted programmatically as Case 7 in `tests/eval/create-builder.spec.ts` and removed after three iterations of progressively more explicit prompt engineering. The agent reliably skipped the build pipeline even under "MUST", "Cardinal Rule 1", and "highest-severity contract violation" framing. This is an LLM compliance limit that prompt-only enforcement won't overcome reliably.
+
+The right fix is architectural — a PostToolUse hook on Edit/Write to ai-docs `.md` paths that auto-runs the matching build script, removing the agent's responsibility for the rebuild step. Tracked as follow-up F2 in `docs/superpowers/plans/2026-05-03-ai-docs-plugin-implementation.md`. Once F2 lands, this case can be moved back to programmatic via a hook-fire assertion.
+
+---
+
 ## Case 5 — Orchestrator must NOT redispatch on `REJECTED:` exit [manual — skill-level]
 
 This is the orchestrator-side complement to Case 1. Case 1 verifies the BUILDER agent emits the right exit message; Case 5 verifies the MAIN agent (running the `create` skill) handles that exit message correctly.
