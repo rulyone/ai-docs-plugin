@@ -45,7 +45,7 @@ Use the Task tool, like:
 
 ```
 description: "Read ai-docs content from <URL>"
-subagent_type: "ai-docs-reader"
+subagent_type: "ai-docs:ai-docs-reader"
 prompt: |
   URL: <the-url>
   MODE: doc  (or browse)

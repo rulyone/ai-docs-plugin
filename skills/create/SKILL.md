@@ -61,7 +61,7 @@ Use the Task tool, like:
 
 ```
 description: "Build ai-docs document: <slug>"
-subagent_type: "ai-docs-builder"
+subagent_type: "ai-docs:ai-docs-builder"
 prompt: |
   BRIEF: <the user's request, verbatim, plus any clarifications gathered>
   DOC_TYPE: deck | report | general  (only if you've already classified)
