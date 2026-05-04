@@ -58,7 +58,14 @@ for BLOCK in "$WORK_DIR"/block-*.mmd; do
   # caller (and any debugging agent) can see what's happening, especially on
   # the first run when Chromium is being downloaded (~150MB, can take 1-2 min).
   # We pass `-q` to silence noisy success logs, but errors still appear.
-  npx -y @mermaid-js/mermaid-cli@latest -i "$BLOCK" -o "$SVG" -q
+  #
+  # Note the `-p ... mmdc` form: per the mermaid-cli README, the package name
+  # (@mermaid-js/mermaid-cli) and the binary name (mmdc) differ, so the
+  # canonical npx invocation is `npx -p @mermaid-js/mermaid-cli mmdc ...`.
+  # The shorter `npx -y @mermaid-js/mermaid-cli` happens to work because npx
+  # can infer single-bin packages, but that's fragile against npx version
+  # changes.
+  npx -y -p @mermaid-js/mermaid-cli@latest mmdc -i "$BLOCK" -o "$SVG" -q
   # Strip the XML declaration (Marp inlines this in HTML via --html), strip
   # explicit width/height, and inject a responsive style so the SVG downscales
   # to fit the slide instead of overflowing.
