@@ -1,0 +1,25 @@
+:root { --sidebar: 16rem; --gap: 2rem; --text: #222; --muted: #666; --rule: #e5e7eb; }
+* { box-sizing: border-box; }
+body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--text); line-height: 1.6; }
+
+aside#toc {
+  position: fixed; top: 0; left: 0; width: var(--sidebar); height: 100vh;
+  overflow-y: auto; padding: 2rem 1.25rem; border-right: 1px solid var(--rule);
+  background: #fafafa; font-size: 0.92rem;
+}
+aside#toc h2 { font-size: 1rem; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin-top: 0; }
+aside#toc ul { list-style: none; padding-left: 0.75rem; }
+aside#toc a { color: var(--text); text-decoration: none; }
+aside#toc a:hover { text-decoration: underline; }
+
+main#content { margin-left: var(--sidebar); padding: 2.5rem var(--gap); max-width: 72ch; }
+main h1 { margin-top: 0; }
+main pre { background: #f6f8fa; padding: 1rem; overflow-x: auto; border-radius: 4px; }
+main code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+main table { border-collapse: collapse; }
+main th, main td { border: 1px solid var(--rule); padding: 0.4rem 0.6rem; text-align: left; }
+
+@media (max-width: 800px) {
+  aside#toc { position: static; width: auto; height: auto; border-right: none; border-bottom: 1px solid var(--rule); }
+  main#content { margin-left: 0; }
+}
