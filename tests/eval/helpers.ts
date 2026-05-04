@@ -87,8 +87,22 @@ export async function runAgent(opts: {
     },
   });
 
-  for await (const m of q) {
-    messages.push(m);
+  // The SDK throws on terminal errors (max_turns, max_tokens, etc.) instead of
+  // yielding a tidy result message. In eval contexts, max_turns is expected
+  // (no further user input ever arrives, so a paused agent eventually grinds
+  // through its turn budget). Catch and continue — the captured tool calls
+  // are what the assertions care about.
+  try {
+    for await (const m of q) {
+      messages.push(m);
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/max(imum)? (number of )?turns|max_turns/i.test(msg)) {
+      // Expected — agent ran out of turns. Captured toolCalls are still valid.
+    } else {
+      throw err;
+    }
   }
 
   return { toolCalls, messages };
