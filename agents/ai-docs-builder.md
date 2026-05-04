@@ -74,6 +74,14 @@ If the brief mentions a diagram (sequence diagram, flowchart, ER diagram, state 
 
 The vendored `ai-docs:mermaid` skill is preloaded into your context via this agent's frontmatter (`skills: [ai-docs:mermaid]`), so its diagram-type index and per-type syntax references are already available to you when you start. Use that knowledge to pick the right diagram type and write valid Mermaid syntax. If you need the deeper per-type reference for an uncommon type, Read the corresponding `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md` file (auto-approved by the plugin's PreToolUse hook).
 
+### Known Mermaid pitfalls — design around them on the first draft
+
+We use `mmdc@latest` (mermaid-cli, currently bundling Mermaid 11.14+). It supports the full upstream syntax. The friction below is NOT version skew; it's pattern-level footguns that catch LLMs writing diagrams from scratch. Avoid them on the first draft so `build-marp.sh` succeeds in one pass instead of forcing a debug loop.
+
+- **Sequence diagrams: do NOT use the `+`/`-` activation shorthand inside `alt` / `else` / `opt` / `loop` blocks.** mmdc parses every branch and a `-` deactivation marker present in multiple arms tries to deactivate the same participant twice, failing the build with `Error: Trying to inactivate an inactive participant (X)`. Use explicit `activate <P>` and `deactivate <P>` keywords positioned OUTSIDE the alt block instead (or inline immediately before/after the block — anywhere that gets executed exactly once). Inside the branches, just write plain unmarked arrows: `API-->>FE: 200 OK`, not `API-->>-FE: 200 OK`.
+
+- **Sequence diagrams: typed participants ARE supported.** `participant DB@{ "type": "database" } as Database` and the other types (`boundary`, `control`, `entity`, `collections`, `queue`) all render correctly on mmdc 11.14+. If a build fails, the typed-participant syntax is NOT the cause — leave it intact and look at activation/deactivation instead.
+
 ## Iteration on an existing doc
 
 If `BRIEF` is an instruction like "make slide 3 more concise", "add a section about X to the postmortem", "change the title to Y" — and a doc already exists at the implied path:
