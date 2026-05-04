@@ -29,6 +29,7 @@ describe("ai-docs-builder agent (real SDK)", () => {
       brief: "create a document with a simple statement of the theorem of relativity, nothing more",
       // Allow everything to keep the run cheap; we only assert on order.
       decide: () => "allow",
+      extraOptions: { maxTurns: 12 },
     });
 
     const writes = fileWrites(toolCalls);
@@ -58,6 +59,10 @@ describe("ai-docs-builder agent (real SDK)", () => {
         }
         return "allow";
       },
+      // Cap at 10 turns: an agent that's pausing correctly should be done
+      // well within this; an agent looping retries will hit max_turns and
+      // we'll still have its captured tool calls to assert on.
+      extraOptions: { maxTurns: 10 },
     });
 
     // Hard assertion: build script must NOT have been invoked.

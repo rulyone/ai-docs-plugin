@@ -33,11 +33,45 @@ End-user install (after we publish) will use a `github` source from a marketplac
 
 ## Running the test suite
 
-Prerequisites: `bats-core` and `shellcheck` (install once via `brew install bats-core shellcheck`).
+Two layers of tests:
+
+### Bash unit tests (deterministic, fast, free)
+
+For the bash scripts in `skills/*/scripts/` and `hooks/`. Prerequisites: `bats-core` and `shellcheck` (install once via `brew install bats-core shellcheck`).
 
 ```bash
-bats tests/                                    # run all bats tests
+bats tests/skills/                             # run all bats tests
 shellcheck $(find skills hooks -name '*.sh')   # lint all bash scripts
 ```
 
 See [`tests/README.md`](../tests/README.md) for the test-layout convention.
+
+### Agent behavior evals (TypeScript + Claude Agent SDK)
+
+For the LLM-driven agents in `agents/*.md` — programmatically asserts on the actual tool-call sequence the agent produces, including pause-on-rejection scenarios. Each eval invokes Claude (real API call), so they're **slow** (~30-90s per case) and **cost API tokens** (a few cents per case).
+
+Prerequisites:
+- Node 18+ (already required for `marp-cli`)
+- Authenticated Claude Code session (the SDK reuses your OAuth) OR `ANTHROPIC_API_KEY` env var
+
+One-time install:
+
+```bash
+npm install
+```
+
+Run all evals:
+
+```bash
+npm run eval
+```
+
+Run only one file or one case:
+
+```bash
+npx vitest run tests/eval/create-builder.spec.ts -t "Case 1"
+```
+
+Eval files live at `tests/eval/<name>.spec.ts` and use the helpers in `tests/eval/helpers.ts` (`loadAgentPrompt`, `runAgent`, `calledBashMatching`, `fileWrites`). The harness wraps the SDK's `query()` with a `canUseTool` interceptor that records every tool call and (optionally) returns `behavior: 'deny'` to simulate user rejection — letting tests assert on the agent's runtime tool sequence rather than just its stated reasoning.
+
+Each agent's regression cases live alongside its skill: `skills/<name>/evals/regression-cases.md` documents the scenarios; the corresponding `tests/eval/<name>.spec.ts` implements as many of them programmatically as practical. Cases that depend on Claude Code's interactive permission UX (vs the SDK's programmatic deny) stay manual in `regression-cases.md`.

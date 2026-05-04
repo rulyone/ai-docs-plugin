@@ -1,12 +1,17 @@
 # `create` skill — regression cases
 
-Manually-verified scenarios. Run through these whenever `agents/ai-docs-builder.md`, `skills/create/SKILL.md`, or any of the `create/scripts` change. Each case has a **brief** (what to type to Claude), the **expected** behavior, and a one-line note on **what was failing before the fix**.
+Scenarios that should not regress. Each case has a **brief** (what to type to Claude), the **expected** behavior, and a one-line note on **what was failing before the fix**.
 
-To run: launch Claude Code with the plugin loaded (`claude --plugin-dir <repo-path>`), `cd` into a scratch directory, and invoke each brief verbatim. Don't accept any file writes until the case explicitly says to.
+**Two ways to run:**
+
+- **Programmatic (preferred where possible):** `npm run eval` runs the cases marked `[programmatic]` against the real Agent SDK. See `tests/eval/create-builder.spec.ts`. Fast iteration, CI-friendly, costs API tokens.
+- **Manual (Claude Code):** for cases that depend on the real permission UX, launch Claude Code with the plugin loaded (`claude --plugin-dir <repo-path>`), `cd` into a scratch directory, and invoke each brief verbatim. Don't accept any file writes until the case explicitly says to.
 
 ---
 
-## Case 1 — Pause on rejected `.md` write (creation)
+## Case 1 — Pause on rejected `.md` write (creation) [programmatic]
+
+Implemented at `tests/eval/create-builder.spec.ts` ("Case 1: stops when the .md Write is rejected"). Runs in ~50s.
 
 **Brief:**
 
@@ -29,7 +34,9 @@ To run: launch Claude Code with the plugin loaded (`claude --plugin-dir <repo-pa
 
 ---
 
-## Case 2 — Pause on rejected `.md` Edit (iteration)
+## Case 2 — Pause on rejected `.md` Edit (iteration) [manual]
+
+TODO: port to programmatic. Requires staging an existing `.md` + `.html` pair in a tmp dir before invoking the agent (the existing helper currently runs in-place).
 
 **Brief (after a doc already exists):**
 
@@ -51,7 +58,9 @@ First, accept a fresh creation: "draft a brief on the auth migration." Once `aut
 
 ---
 
-## Case 3 — `.md` is always written before `.html`
+## Case 3 — `.md` is always written before `.html` [programmatic]
+
+Implemented at `tests/eval/create-builder.spec.ts` ("Case 3: writes .md before .html across all doc types"). Runs in ~50s.
 
 **Brief:**
 
@@ -68,7 +77,9 @@ First, accept a fresh creation: "draft a brief on the auth migration." Once `aut
 
 ---
 
-## Case 4 — Negative trigger (sanity check)
+## Case 4 — Negative trigger (sanity check) [manual — skill-level]
+
+TODO: this tests SKILL triggering rather than agent behavior — the Agent SDK doesn't model the skill-loader's trigger decision. Either keep manual or build a separate trigger-eval harness (model-graded "given this user message and this skill description, would you load it?").
 
 **Brief:**
 
