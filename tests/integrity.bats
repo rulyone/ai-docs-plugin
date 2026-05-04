@@ -38,6 +38,40 @@ declared_subagent_types() {
     | sed -E 's/.*subagent_type:[[:space:]]*"([^"]+)".*/\1/'
 }
 
+# Print every `name:` value declared in skills/*/SKILL.md frontmatter, one per line.
+declared_skill_names() {
+  local f
+  for f in "$REPO_ROOT"/skills/*/SKILL.md; do
+    [ -f "$f" ] || continue
+    awk '
+      BEGIN { c=0 }
+      /^---$/ { c++; if (c==2) exit; next }
+      c==1 && /^name:/ { sub(/^name:[[:space:]]*/, ""); print; exit }
+    ' "$f"
+  done
+}
+
+# Print every entry in any `skills:` list found in agents/*.md frontmatter, one
+# per line (e.g. "ai-docs:mermaid"). The awk parser tracks frontmatter
+# boundaries (--- delimiters) and the start/end of the skills: block (any line
+# starting with a non-whitespace character ends the block).
+declared_agent_skill_refs() {
+  local f
+  for f in "$REPO_ROOT"/agents/*.md; do
+    [ -f "$f" ] || continue
+    awk '
+      BEGIN { c=0; in_skills=0 }
+      /^---$/ { c++; if (c==2) exit; next }
+      c==1 && /^skills:[[:space:]]*$/ { in_skills=1; next }
+      c==1 && /^[A-Za-z]/ { in_skills=0 }
+      c==1 && in_skills && /^[[:space:]]*-[[:space:]]/ {
+        sub(/^[[:space:]]*-[[:space:]]+/, "")
+        print
+      }
+    ' "$f"
+  done
+}
+
 @test "plugin.json declares a non-empty name" {
   run plugin_name
   [ "$status" -eq 0 ]
@@ -101,6 +135,42 @@ declared_subagent_types() {
     echo "" >&2
     echo "Declared agents:" >&2
     echo "$agents" | sed 's/^/  /' >&2
+    return 1
+  fi
+}
+
+@test "agent frontmatter skills: entries reference an existing skill" {
+  # Why: subagents preload sibling skills via a `skills:` list in their
+  # frontmatter (per https://code.claude.com/docs/en/sub-agents.md). A typo
+  # in that list — or referencing a skill we removed — silently no-ops at
+  # runtime: the subagent just doesn't get the preloaded content. The bug
+  # only surfaces in manual smoke tests when the diagram (or whatever the
+  # missing skill provides) is wrong. Static check catches it cheaply.
+  local skills
+  skills="$(declared_skill_names)"
+  [ -n "$skills" ] || skip "no skills declared"
+
+  local refs
+  refs="$(declared_agent_skill_refs)"
+  [ -n "$refs" ] || skip "no agent skill: references"
+
+  local missing=""
+  while IFS= read -r ref; do
+    [ -z "$ref" ] && continue
+    # Strip the optional "<plugin>:" prefix to get the bare skill name.
+    local short="${ref#*:}"
+    if ! printf '%s\n' "$skills" | grep -qx "$short"; then
+      missing="$missing
+  $ref (looking for '$short')"
+    fi
+  done <<< "$refs"
+
+  if [ -n "$missing" ]; then
+    echo "Agent frontmatter skills: references unknown skill(s):" >&2
+    echo "$missing" >&2
+    echo "" >&2
+    echo "Declared skills:" >&2
+    echo "$skills" | sed 's/^/  /' >&2
     return 1
   fi
 }
