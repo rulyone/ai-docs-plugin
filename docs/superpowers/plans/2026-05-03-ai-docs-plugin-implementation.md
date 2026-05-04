@@ -3457,13 +3457,46 @@ Tasks deferred from the v0.1.0 cut. Pick up after the v0.1.0 tag ships.
 
 Prompt-only enforcement of "always run the build" won't get to 100%. The right fix is to take the agent out of the loop entirely.
 
-**Approach:** add a PostToolUse hook (matcher `Edit|Write`) at `hooks/auto-build-on-md-edit.sh` that:
+**Approach (two parts — marker + hook):**
+
+**Part 1 — Self-marking convention (prerequisite).** Every `.md` produced by the `create` skill gains an explicit `ai-docs` frontmatter marker. The marker is the deterministic signal the hook keys off; without it, the hook would fall back to heuristics ("is there a paired `.html`?") which give both false positives (any markdown next to any HTML) and false negatives (the user manually deleted the `.html` once and the hook stops firing). The marker takes the precedence question off the table.
+
+Concrete shape for a deck (`.md` with existing `marp:` frontmatter — extend, don't replace):
+
+```yaml
+---
+marp: true
+theme: default
+paginate: true
+ai-docs:
+  type: deck         # deck | report | general
+  version: "0.1"     # plugin schema version, for forward compat
+---
+```
+
+For reports / general docs the same `ai-docs:` block is added, in a YAML frontmatter (introducing one if the file didn't already have one).
+
+This requires changes to:
+- `agents/ai-docs-builder.md` — Step 4 (Draft the `.md`) inserts the `ai-docs:` block at top of frontmatter; iteration step 3 (Read existing `.md`) preserves it through edits.
+- `skills/create/templates/deck.md` — pre-baked marker in the deck template.
+- `skills/create/recipes/{general-html,marp-decks,pandoc-reports}.md` — recipe text references the marker as a required part of every authored `.md`.
+- New bats integrity test: every `.md` produced by the `create` skill must contain an `ai-docs:` frontmatter block (asserted on the eval-generated outputs).
+
+Side benefits beyond F2:
+- The `read` skill can recognise an ai-docs `.md` without URL-pattern guessing.
+- The `publish` skill can target only ai-docs files in CWD.
+- The marker doubles as a forward-compat handle: when the schema evolves, `version: "0.2"` lets future tools handle old vs new docs differently.
+- A user who manually drops a `.md` into an ai-docs CWD without the marker is intentionally excluded from the auto-rebuild — the marker is opt-in by construction.
+
+**Part 2 — PostToolUse hook (the actual auto-build).** Add `hooks/auto-build-on-md-edit.sh` that:
 
 1. Reads the tool-call envelope (the `tool_input.file_path`).
-2. Checks: is the path a `.md` in a CWD that also contains a paired `.html`? (i.e., this looks like an ai-docs deck/report/general doc, not a random markdown file.)
-3. If yes, infers doc type from the `.md` (frontmatter `marp: true` → deck; presence of pandoc-style header → report; otherwise general).
-4. Invokes the matching build script (`build-marp.sh` / `build-pandoc.sh`) — or for `general`, regenerates `.html` from `base.html`.
-5. The agent never has to think about it; the rebuild happens automatically after every accepted Edit/Write to a doc `.md`.
+2. Filters: skip if the path doesn't end in `.md`. Skip if the path is inside `${CLAUDE_PLUGIN_ROOT}` (those are recipes/templates, not user docs).
+3. Reads the file's first frontmatter block. Skip silently if there's no `ai-docs:` marker — this is a non-ai-docs `.md`, none of our business.
+4. Reads `ai-docs.type` (`deck` | `report` | `general`).
+5. Invokes the matching build script: `build-marp.sh` for deck, `build-pandoc.sh` for report. For `general`, regenerates `.html` from `base.html` (or skip with a note — the agent's general-html flow may need to stay agent-driven; TBD when implementing).
+6. Logs the rebuild outcome to a hook-fire log so the eval can assert on it.
+7. The agent never has to think about it; the rebuild happens automatically after every accepted Edit/Write to a marked `.md`.
 
 **Bats coverage:** mirror the existing hook tests (`tests/hooks/auto-allow-plugin-reads.bats`, `auto-allow-plugin-scripts.bats`). Stub the build scripts to capture invocation, assert the hook fires with the right script for each doc type, doesn't fire for unrelated `.md` files.
 
@@ -3473,7 +3506,9 @@ Prompt-only enforcement of "always run the build" won't get to 100%. The right f
 
 **Acceptance:**
 
-- `hooks/auto-build-on-md-edit.sh` + `hooks/hooks.json` updated to register it.
-- `tests/hooks/auto-build-on-md-edit.bats` covers fire/no-fire conditions.
-- Case 7 in `skills/create/evals/regression-cases.md` graduates from `[manual — LLM compliance edge]` to `[programmatic]`, with a reinstated programmatic test that asserts the rebuild happened.
-- Cardinal Rule 1 in `agents/ai-docs-builder.md` can be relaxed: still says "don't hand-edit `.html`" but loses the "you MUST regenerate" emphasis since the hook now guarantees it.
+- Every `.md` produced by the `create` skill (in both creation and iteration mode) carries the `ai-docs:` frontmatter marker (`type` + `version`).
+- `agents/ai-docs-builder.md`, `skills/create/templates/deck.md`, and the three recipes are updated to bake the marker into their authoring instructions / templates.
+- A new integrity test asserts every eval-generated `.md` carries the marker; absence is a regression. (Static check, runs in milliseconds.)
+- `hooks/auto-build-on-md-edit.sh` + `hooks/hooks.json` updated to register the PostToolUse hook with matcher `Edit|Write`. Hook reads the `ai-docs.type` field and dispatches to the right build script. `tests/hooks/auto-build-on-md-edit.bats` covers fire/no-fire conditions: marker present → fire with the right script; marker absent → silent skip; non-`.md` path → silent skip; in-plugin path → silent skip.
+- Case 7 in `skills/create/evals/regression-cases.md` graduates from `[manual — LLM compliance edge]` to `[programmatic]`, with a reinstated programmatic eval that asserts the rebuild happened (via hook-fire log assertion or an `.html` mtime > `.md` mtime check).
+- Cardinal Rule 1 in `agents/ai-docs-builder.md` can be relaxed: still says "don't hand-edit `.html`" but loses the "you MUST regenerate" emphasis since the hook now guarantees it. The agent's Step 6 (Validate-then-Build) becomes optional best-effort rather than a contract requirement — if the agent runs the build itself, great; if not, the hook covers it on the next Edit.
