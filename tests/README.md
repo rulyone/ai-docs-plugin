@@ -15,4 +15,5 @@ shellcheck $(find skills hooks -name '*.sh')
 Test layout mirrors source:
 - `tests/skills/<name>/<script>.bats` — per-script tests
 - `tests/hooks/<hook>.bats` — per-hook tests
+- `tests/integrity.bats` — plugin-level static checks (cross-file consistency that only surfaces at runtime in Claude Code, e.g. SKILL.md `subagent_type` references)
 - `tests/helpers.bash` — shared `setup`/`teardown` and stubs
