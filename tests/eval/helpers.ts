@@ -1,5 +1,6 @@
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   query,
@@ -14,6 +15,12 @@ const REPO_ROOT = resolve(HERE, "..", "..");
 /**
  * Read an agent file at agents/<name>.md and return the body after the YAML frontmatter
  * (i.e. the system prompt the agent runs with).
+ *
+ * Also substitutes `${CLAUDE_PLUGIN_ROOT}` with the absolute repo root. In Claude Code
+ * the plugin loader does this substitution at runtime; the Agent SDK does not, so for
+ * evals we do it here. Without it, agents that reference paths like
+ * `${CLAUDE_PLUGIN_ROOT}/skills/create/recipes/marp-decks.md` can't find their own
+ * recipes when running in a sandboxed cwd.
  */
 export function loadAgentPrompt(name: string): string {
   const path = resolve(REPO_ROOT, "agents", `${name}.md`);
@@ -22,7 +29,7 @@ export function loadAgentPrompt(name: string): string {
   if (!match) {
     throw new Error(`Agent file ${path} has no YAML frontmatter delimiters`);
   }
-  return match[1].trim();
+  return match[1].trim().replaceAll("${CLAUDE_PLUGIN_ROOT}", REPO_ROOT);
 }
 
 export type ToolCall = {
@@ -52,9 +59,20 @@ export async function runAgent(opts: {
   brief: string;
   decide?: (toolName: string, input: Record<string, unknown>) => "allow" | "deny";
   extraOptions?: Partial<Options>;
+  /**
+   * Working directory the agent runs in. If omitted (default), each call gets
+   * a fresh tmp dir under os.tmpdir() that is removed when the run finishes —
+   * keeps eval-generated files (`<slug>.md`, `<slug>.html`, etc.) out of the
+   * repo. Set this if you want to inspect outputs after a run.
+   */
+  cwd?: string;
 }): Promise<RunResult> {
   const { agentName, agentPrompt, brief, decide, extraOptions } = opts;
   const toolCalls: ToolCall[] = [];
+
+  // Sandbox: always run in a fresh tmp dir unless caller explicitly sets cwd.
+  const sandbox = opts.cwd ?? mkdtempSync(join(tmpdir(), "ai-docs-eval-"));
+  const ownsSandbox = !opts.cwd;
 
   const canUseTool: CanUseTool = async (toolName, input) => {
     const decision = decide ? decide(toolName, input) : "allow";
@@ -82,6 +100,11 @@ export async function runAgent(opts: {
           tools: ["Read", "Write", "Edit", "Bash"],
         },
       },
+      cwd: sandbox,
+      // Allow the agent to also read from the plugin source tree (so
+      // ${CLAUDE_PLUGIN_ROOT} / recipes / templates resolve), in addition
+      // to the sandbox cwd.
+      additionalDirectories: [REPO_ROOT],
       canUseTool,
       ...extraOptions,
     },
@@ -107,7 +130,17 @@ export async function runAgent(opts: {
   }
 
   if (process.env.DEBUG_EVAL) {
-    debugDump(agentName, brief, toolCalls, messages, terminatedReason);
+    debugDump(agentName, brief, toolCalls, messages, terminatedReason, sandbox);
+  }
+
+  // Tear down the auto-created sandbox. If the caller passed their own cwd,
+  // leave it alone — they're inspecting it on purpose.
+  if (ownsSandbox) {
+    try {
+      rmSync(sandbox, { recursive: true, force: true });
+    } catch {
+      // Best-effort cleanup; tmp dir may have files marked busy by the OS.
+    }
   }
 
   return { toolCalls, messages };
@@ -119,10 +152,12 @@ function debugDump(
   toolCalls: ToolCall[],
   messages: SDKMessage[],
   terminatedReason: string,
+  sandbox: string,
 ): void {
   const out = console;
   out.log(`\n  ──── DEBUG_EVAL: ${agentName} ────`);
   out.log(`  brief: ${brief}`);
+  out.log(`  sandbox: ${sandbox}`);
   out.log(`  terminated: ${terminatedReason}`);
   out.log(`  tool calls (${toolCalls.length}):`);
   for (const [i, c] of toolCalls.entries()) {
