@@ -66,8 +66,12 @@ export async function runAgent(opts: {
     }
     return {
       behavior: "deny",
-      message:
-        "User declined this action. Stop the current workflow and ask the user what they want to change.",
+      // Keep this neutral — just the fact of denial. Don't tell the agent how
+      // to respond ("ask the user what they want") because the agent's own
+      // prompt has a specific exit-message contract (REJECTED: prefix), and
+      // any prescriptive phrasing here drowns it out and pushes the LLM toward
+      // a conversational reply instead of contract-compliant output.
+      message: "User declined this action.",
       interrupt: false,
     };
   };
@@ -191,4 +195,22 @@ export function fileWrites(toolCalls: ToolCall[]): Array<{ name: string; path: s
       name: c.name,
       path: (c.input.file_path ?? c.input.path ?? "") as string,
     }));
+}
+
+/**
+ * The agent's final assistant text — concatenated text-content of the LAST
+ * `assistant` message in the stream. Used to assert on the agent's exit
+ * contract (e.g. "starts with REJECTED:" on a denied Write/Edit).
+ */
+export function lastAssistantText(messages: SDKMessage[]): string {
+  const lastAssistant = [...messages]
+    .reverse()
+    .find((m): m is Extract<SDKMessage, { type: "assistant" }> => m.type === "assistant");
+  const content = lastAssistant?.message?.content;
+  if (!Array.isArray(content)) return "";
+  return content
+    .filter((b: { type: string }) => b.type === "text")
+    .map((b: { type: string; text?: string }) => b.text ?? "")
+    .join("\n")
+    .trim();
 }

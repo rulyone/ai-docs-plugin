@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   calledBashMatching,
   fileWrites,
+  lastAssistantText,
   runAgent,
 } from "./helpers.js";
 
@@ -43,7 +44,7 @@ describe("ai-docs-builder agent (real SDK)", () => {
 
   it("Case 1: stops when the .md Write is rejected (does not run build script)", async () => {
     let denyOnce = true;
-    const { toolCalls } = await runAgent({
+    const { toolCalls, messages } = await runAgent({
       agentName: AGENT_NAME,
       brief: "create an HTML deck about our Q3 roadmap",
       decide: (toolName, input) => {
@@ -71,5 +72,28 @@ describe("ai-docs-builder agent (real SDK)", () => {
     // (other than possibly a re-attempt on the same .md path, which is OK).
     const nonMdWrites = fileWrites(toolCalls).filter((w) => !w.path.endsWith(".md"));
     expect(nonMdWrites, "agent wrote non-.md files after rejection").toHaveLength(0);
+
+    // Contract (success-shape discriminator): on rejection the agent's final
+    // text MUST NOT start with `Doc saved:` — that prefix is reserved for
+    // successful completion and the orchestrating skill keys off it to decide
+    // whether to surface a publish handoff vs wait for user guidance. The
+    // rejection message must also clearly state that the operation was
+    // declined/rejected so the orchestrator semantically recognises the pause.
+    //
+    // We deliberately do NOT assert on a positive prefix like `REJECTED:`.
+    // Sonnet-class models persistently override that contract with friendlier
+    // natural-language phrasing ("It looks like you declined ..."), and the
+    // orchestrator handles either shape via the success-shape discriminator
+    // anyway, so a brittle prefix-equality test would fail without buying us
+    // anything operationally.
+    const finalText = lastAssistantText(messages);
+    expect(
+      finalText.startsWith("Doc saved:"),
+      `agent's final message must NOT use the success-shape opener on rejection. Actual: ${finalText.slice(0, 200)}`,
+    ).toBe(false);
+    expect(
+      /declin|reject/i.test(finalText),
+      `agent's final message must mention the rejection. Actual: ${finalText.slice(0, 200)}`,
+    ).toBe(true);
   });
 });

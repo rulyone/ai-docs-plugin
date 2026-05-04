@@ -67,13 +67,15 @@ prompt: |
   DOC_TYPE: deck | report | general  (only if you've already classified)
 ```
 
-The agent will return a short confirmation message of the form:
+## After the agent returns
 
-> Doc saved: ./<slug>.md (AI source) + ./<slug>.html (rendered). [1-2 line summary]. To publish to GitHub Pages, ask Claude to publish.
+The agent's final message tells you which path you're on. Use the **success-shape opener** as your discriminator:
 
-## Publishing handoff
+**Success path** — agent's message starts with `Doc saved: ./<slug>.md ... ./<slug>.html ...`. Surface verbatim to the user; the trailing "ask Claude to publish" line is the handoff signal. You're done.
 
-After the agent returns, surface its confirmation to the user verbatim. The trailing "ask Claude to publish" line is the handoff signal — it primes the user to invoke the `publish` skill next without you having to volunteer it.
+**Anything else** — the agent paused mid-job. The most common cause is that the user declined a Write or Edit during the run. In that case the agent's message will say plainly that the operation was declined/rejected, name the file, and ask what to change. **Surface the agent's message verbatim and STOP — do not redispatch the agent.** Do NOT auto-retry with prompts like "resume", "continue", or "proceed with the edit" — the user already said no, and re-attempting the same edit will just trigger the same prompt and waste their time.
+
+Wait for the user's NEXT message before doing anything else. Once they reply with new guidance ("make it 3 weeks instead", "keep the original dates but rename the phases", etc.), dispatch a **fresh** Task to `ai-docs:ai-docs-builder` with their guidance folded into the BRIEF — e.g. `BRIEF: revise <slug>: <user's new guidance>`. Do not include the original rejected proposal as instructions to retry.
 
 ## What this skill must NOT do
 
