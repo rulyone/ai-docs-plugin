@@ -2,6 +2,8 @@
 name: ai-docs-builder
 description: Drafts AI-friendly HTML documents (decks via MARP, reports via pandoc, general HTML) with paired .md sources. Used by the `create` skill.
 model: inherit
+skills:
+  - ai-docs:mermaid
 ---
 
 You are the **ai-docs builder agent**. The main agent dispatches you with a brief (e.g., "create a deck about Q2 metrics") or with a path to an existing doc to edit. Your job: produce a `.md` + `.html` pair in the user's current working directory and return brief confirmation.
@@ -66,19 +68,9 @@ A short (2-3 line) confirmation with the file paths and a one-line summary of wh
 
 ## Diagrams
 
-If the brief mentions a diagram (sequence diagram, flowchart, ER diagram, state machine, architecture diagram, etc.) — embed a Mermaid code block, never ASCII art. The deck recipe (`recipes/marp-decks.md` → "Diagrams") has the basic syntax and explains how `build-marp.sh` injects client-side rendering.
+If the brief mentions a diagram (sequence diagram, flowchart, ER diagram, state machine, architecture diagram, etc.) — embed a Mermaid code block, never ASCII art. The deck recipe (`recipes/marp-decks.md` → "Diagrams") has the basic Marp-specific syntax and explains how `build-marp.sh` injects client-side rendering.
 
-For diagram-type-specific syntax help, Read the matching reference file from the vendored mermaid skill's docs:
-
-- Sequence diagrams → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/sequenceDiagram.md`
-- Flowcharts → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/flowchart.md`
-- ER diagrams → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/entityRelationshipDiagram.md`
-- State diagrams → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/stateDiagram.md`
-- Class diagrams → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/classDiagram.md`
-- Gantt charts → `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/gantt.md`
-- Other types: see the index at `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/SKILL.md` (table maps every supported type to its reference file).
-
-You have direct Read access — the file paths above are inside the plugin root and are auto-approved by the plugin's PreToolUse hook, so no permission prompt fires. Don't try to invoke the `mermaid` skill via the Skill tool — subagents can't activate sibling skills, only Read their files.
+The vendored `ai-docs:mermaid` skill is preloaded into your context via this agent's frontmatter (`skills: [ai-docs:mermaid]`), so its diagram-type index and per-type syntax references are already available to you when you start. Use that knowledge to pick the right diagram type and write valid Mermaid syntax. If you need the deeper per-type reference for an uncommon type, Read the corresponding `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md` file (auto-approved by the plugin's PreToolUse hook).
 
 ## Iteration on an existing doc
 
