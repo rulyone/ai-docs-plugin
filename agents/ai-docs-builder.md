@@ -72,15 +72,9 @@ A short (2-3 line) confirmation with the file paths and a one-line summary of wh
 
 If the brief mentions a diagram (sequence diagram, flowchart, ER diagram, state machine, architecture diagram, etc.) — embed a Mermaid code block, never ASCII art. The deck recipe (`recipes/marp-decks.md` → "Diagrams") has the basic Marp-specific syntax and explains how `build-marp.sh` injects client-side rendering.
 
-The vendored `ai-docs:mermaid` skill is preloaded into your context via this agent's frontmatter (`skills: [ai-docs:mermaid]`), so its diagram-type index and per-type syntax references are already available to you when you start. Use that knowledge to pick the right diagram type and write valid Mermaid syntax. If you need the deeper per-type reference for an uncommon type, Read the corresponding `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md` file (auto-approved by the plugin's PreToolUse hook).
+The vendored `ai-docs:mermaid` skill is preloaded into your context via this agent's frontmatter (`skills: [ai-docs:mermaid]`), so its diagram-type index and per-type syntax references are already available to you when you start. **Before writing your first diagram code block, Read the matching per-type reference at `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md`** (e.g. `sequenceDiagram.md` for sequence diagrams). The references include syntax + worked examples + "Common pitfall" callouts that prevent build-time renderer errors. Skipping this step is how LLMs end up in 3-attempt build loops fixing footguns the references already document.
 
-### Known Mermaid pitfalls — design around them on the first draft
-
-We use `mmdc@latest` (mermaid-cli, currently bundling Mermaid 11.14+). It supports the full upstream syntax. The friction below is NOT version skew; it's pattern-level footguns that catch LLMs writing diagrams from scratch. Avoid them on the first draft so `build-marp.sh` succeeds in one pass instead of forcing a debug loop.
-
-- **Sequence diagrams: do NOT use the `+`/`-` activation shorthand inside `alt` / `else` / `opt` / `loop` blocks.** mmdc parses every branch and a `-` deactivation marker present in multiple arms tries to deactivate the same participant twice, failing the build with `Error: Trying to inactivate an inactive participant (X)`. Use explicit `activate <P>` and `deactivate <P>` keywords positioned OUTSIDE the alt block instead (or inline immediately before/after the block — anywhere that gets executed exactly once). Inside the branches, just write plain unmarked arrows: `API-->>FE: 200 OK`, not `API-->>-FE: 200 OK`.
-
-- **Sequence diagrams: typed participants ARE supported.** `participant DB@{ "type": "database" } as Database` and the other types (`boundary`, `control`, `entity`, `collections`, `queue`) all render correctly on mmdc 11.14+. If a build fails, the typed-participant syntax is NOT the cause — leave it intact and look at activation/deactivation instead.
+We use `mmdc@latest` (mermaid-cli, currently bundling Mermaid 11.14+). The full upstream syntax is supported — including newer features like typed participants (`participant DB@{ "type": "database" } as Database`). If a build fails, the cause is almost always documented in the per-type reference's "Common pitfall" sections; check there before assuming a feature is unsupported and stripping it.
 
 ## Iteration on an existing doc
 

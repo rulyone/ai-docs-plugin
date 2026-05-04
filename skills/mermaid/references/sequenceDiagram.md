@@ -528,6 +528,38 @@ sequenceDiagram
     John-->>-Alice: I feel great!
 ```
 
+### Common pitfall: shorthand activation inside `alt` / `else` / `opt` / `loop`
+
+Do **not** use the `+`/`-` shorthand inside `alt`, `else`, `opt`, or `loop` blocks when the same participant would be deactivated in more than one branch. The renderer parses every branch and a `-` deactivation marker present in multiple arms tries to deactivate the same participant twice, failing the build with `Error: Trying to inactivate an inactive participant (X)`. Use explicit `activate <P>` / `deactivate <P>` keywords positioned OUTSIDE the block so they execute exactly once.
+
+**Broken** (deactivates `API` twice — fails to render):
+
+```
+sequenceDiagram
+    FE->>+API: POST /auth/login
+    alt success
+        API-->>-FE: 200 OK
+    else failure
+        API-->>-FE: 401 Unauthorized
+    end
+```
+
+**Fixed** — explicit `activate` / `deactivate` outside the block, plain unmarked arrows inside:
+
+```
+sequenceDiagram
+    FE->>API: POST /auth/login
+    activate API
+    alt success
+        API-->>FE: 200 OK
+    else failure
+        API-->>FE: 401 Unauthorized
+    end
+    deactivate API
+```
+
+The same rule applies to `+` activation: don't put it on a message that appears in multiple arms.
+
 ## Notes
 
 It is possible to add notes to a sequence diagram. This is done by the notation
