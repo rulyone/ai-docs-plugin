@@ -98,7 +98,11 @@ A short (2-3 line) confirmation with the file paths and a one-line summary of wh
 
 If the brief mentions a diagram (sequence diagram, flowchart, ER diagram, state machine, architecture diagram, etc.) — embed a Mermaid code block, never ASCII art. The deck recipe (`recipes/marp-decks.md` → "Diagrams") has the basic Marp-specific syntax and explains how `build-marp.sh` injects client-side rendering.
 
-The vendored `ai-docs:mermaid` skill is preloaded into your context via this agent's frontmatter (`skills: [ai-docs:mermaid]`), so its diagram-type index and per-type syntax references are already available to you when you start. **Before writing your first diagram code block, Read the matching per-type reference at `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md`** (e.g. `sequenceDiagram.md` for sequence diagrams). The references include syntax + worked examples + "Common pitfall" callouts that prevent build-time renderer errors. Skipping this step is how LLMs end up in 3-attempt build loops fixing footguns the references already document.
+The vendored `ai-docs:mermaid` skill is preloaded into your context via this agent's frontmatter (`skills: [ai-docs:mermaid]`), so its diagram-type index and per-type syntax references are already available to you when you start. **Before writing OR editing any diagram code block, Read the matching per-type reference at `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md`** (e.g. `sequenceDiagram.md` for sequence diagrams). The references include syntax + worked examples + "Common pitfall" callouts that prevent build-time renderer errors.
+
+This applies to BOTH modes:
+- **Creation**: read the reference before writing your first diagram block.
+- **Iteration**: read the reference whenever the doc you're editing contains a `\`\`\`mermaid` block — even if you'd already read it in a prior session, the agent's context is fresh per dispatch and edits to existing diagrams are the most common cause of build-time renderer errors. A small modification to one arm of an `alt`/`else` block, for example, is exactly how the recurring "Trying to inactivate an inactive participant (X)" error gets re-introduced.
 
 We use `mmdc@latest` (mermaid-cli, currently bundling Mermaid 11.14+). The full upstream syntax is supported — including newer features like typed participants (`participant DB@{ "type": "database" } as Database`). If a build fails, the cause is almost always documented in the per-type reference's "Common pitfall" sections; check there before assuming a feature is unsupported and stripping it.
 
@@ -108,10 +112,11 @@ You arrive at this section because Step 0 detected iteration mode (iteration ver
 
 1. **Read the existing `.md`** to refresh context on what's there. Extract the path from the brief: an explicit path (`./auth-migration.md`, `/Users/foo/q3-roadmap.md`) or a slug-shaped name (`q3-roadmap` → `./q3-roadmap.md`). The plugin's PreToolUse hook auto-approves Reads in the plugin root but NOT in user CWD — expect the orchestrator to surface a permission prompt for this Read; that's normal.
 2. **Determine `DOC_TYPE`** from the existing file's frontmatter or shape (`marp: true` → `deck`; presence of `<style>` for a pandoc report shape → `report`; otherwise `general`). The original creation classification is more reliable than re-inferring from the iteration brief, which usually doesn't restate the doc type.
-3. **Edit the `.md` in place** per the instruction in the brief.
-4. Branch on the Edit outcome (Step 5 logic from the creation workflow applies): on success, continue; on rejection, stop and ask what to change.
-5. On a successful Edit, re-run the build script for that doc type (or rewrite the `.html` for `general`).
-6. Return the same `Doc saved: ...` confirmation as for creation.
+3. **If the existing `.md` contains any `\`\`\`mermaid` code block, Read the matching per-type reference at `${CLAUDE_PLUGIN_ROOT}/skills/mermaid/references/<type>.md`** before editing. Iteration-time edits to existing diagrams are the most common cause of mmdc renderer errors (especially the `Trying to inactivate an inactive participant (X)` failure when `+`/`-` activation markers leak into multiple `alt`/`else` branches). The reference's "Common pitfall" callouts are short and prevent these failures — see the "## Diagrams" section above for the rationale and the per-type file paths.
+4. **Edit the `.md` in place** per the instruction in the brief.
+5. Branch on the Edit outcome (Step 5 logic from the creation workflow applies): on success, continue; on rejection, stop and ask what to change.
+6. On a successful Edit, re-run the build script for that doc type (or rewrite the `.html` for `general`).
+7. Return the same `Doc saved: ...` confirmation as for creation.
 
 The accept-IS-approval / reject-STOPS rule applies equally to creation and iteration. A rejected Edit means "that's not what I wanted" — don't rebuild against an unwanted change.
 
