@@ -5,7 +5,12 @@
 #
 # Behavior contract (per Claude Code hooks reference):
 #   stdin: JSON tool-call envelope; we read .tool_input.file_path.
-#   exit 0 + JSON {"decision":"allow"} on stdout: auto-approve.
+#   exit 0 + canonical JSON on stdout: auto-approve. The schema is
+#     {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+#                             "permissionDecision": "allow",
+#                             "permissionDecisionReason": "..."}}
+#     The legacy {"decision":"allow"} form is silently ignored by current
+#     Claude Code, so do NOT use it.
 #   exit 1 (or any non-2 non-zero): fall through to normal permission flow.
 #   exit 2: would BLOCK the tool — we never use this; falling through is correct
 #           when our scope-check doesn't match (the user's own deny rules still
@@ -58,7 +63,7 @@ abs_root="${abs_root%/}"
 
 case "$abs_file" in
   "$abs_root"/*)
-    printf '{"decision":"allow"}\n'
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"path is inside CLAUDE_PLUGIN_ROOT"}}\n'
     exit 0
     ;;
   *)

@@ -18,7 +18,8 @@ teardown() { teardown_tmp_test_dir; }
   input="{\"tool_input\":{\"file_path\":\"$inside\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"decision":"allow"'* ]]
+  [[ "$output" == *'"hookEventName":"PreToolUse"'* ]]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
 }
 
 @test "falls through (exit 1) for a path outside CLAUDE_PLUGIN_ROOT" {
@@ -61,7 +62,8 @@ teardown() { teardown_tmp_test_dir; }
   run env -i HOME="$HOME" PATH="/usr/bin:/bin" CLAUDE_PLUGIN_ROOT="$CLAUDE_PLUGIN_ROOT" \
     bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"decision":"allow"'* ]]
+  [[ "$output" == *'"hookEventName":"PreToolUse"'* ]]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
 }
 
 @test "does NOT approve a path that contains the plugin root only as a substring" {
