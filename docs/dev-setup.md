@@ -40,7 +40,7 @@ Two layers of tests:
 For the bash scripts in `skills/*/scripts/` and `hooks/`. Prerequisites: `bats-core` and `shellcheck` (install once via `brew install bats-core shellcheck`).
 
 ```bash
-bats tests/skills/                             # run all bats tests
+bats -r tests/                                 # run all bats tests (recurse)
 shellcheck $(find skills hooks -name '*.sh')   # lint all bash scripts
 ```
 

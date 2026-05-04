@@ -2,9 +2,9 @@
 
 Bash scripts are tested with [bats-core](https://bats-core.readthedocs.io/) and lint-checked with [shellcheck](https://www.shellcheck.net/).
 
-Run all tests:
+Run all tests (recurse into subdirectories — `bats` does not by default):
 ```bash
-bats tests/
+bats -r tests/
 ```
 
 Lint all scripts:
