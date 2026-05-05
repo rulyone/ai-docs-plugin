@@ -31,12 +31,17 @@ export type RunResult = {
  * agents/skills, and handles `${CLAUDE_PLUGIN_ROOT}` substitution natively. The
  * agent file on disk is the same file Claude Code runs.
  *
- * Note: the SDK's `agent` option is currently unreliable for plugin-loaded
- * agents — it silently falls back to default Claude. Effective execution path
- * is therefore: main agent → Skill (load `ai-docs:create`) → Agent (dispatch
- * `ai-docs:ai-docs-builder` subagent) → builder does the work. That's the real
- * user journey; assertions just need to capture both parent and subagent tool
- * calls.
+ * Note: the SDK's `agent` option resolves names from the `agents:` parameter
+ * (programmatic) or `.claude/agents/` (filesystem). Plugin-loaded agents from
+ * a plugin's `agents/` directory are registered as subagent candidates for the
+ * `Agent` tool — NOT as candidates for the main-thread `agent` field — so
+ * passing a plugin agent name silently falls back to default Claude. Effective
+ * execution path is therefore: main agent → Skill (load `ai-docs:create`) →
+ * Agent (dispatch `ai-docs:ai-docs-builder` subagent) → builder does the work.
+ * That's the real user journey; assertions just need to capture both parent
+ * and subagent tool calls. To test the builder in true isolation, define it
+ * inline via `agents: { ... }` AND set `agent:` to the same key — see the
+ * F1 follow-up.
  *
  * Capture mechanism: PreToolUse hooks (NOT `canUseTool`). The `canUseTool`
  * callback is consulted only for some tool calls in default permission mode
