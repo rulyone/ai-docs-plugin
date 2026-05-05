@@ -3137,18 +3137,42 @@ git commit -m "feat(hooks): validate-doc.sh nudges fixes for ai-docs writes"
 
 ---
 
-### Task 6.3: `hooks/hooks.json` — register both hooks
+### Task 6.3: `hooks/hooks.json` — merge in Hook A + Hook C
 
 **Files:**
-- Create: `hooks/hooks.json`
+- Modify: `hooks/hooks.json` (already exists from Phase 3 with the auto-allow PreToolUse pair — Hook B)
 
-- [ ] **Step 1: Write the registration**
+> **Heads up:** `hooks/hooks.json` already ships from Phase 3 and registers two `PreToolUse` entries (`auto-allow-plugin-reads.sh` and `auto-allow-plugin-scripts.sh` — the spec's Hook B). Do **not** overwrite that file. Add a `PostToolUse` block alongside the existing `PreToolUse` block.
+>
+> The spec proposed an `if: "Bash(marp *)"` filter at the hook level, but no installed plugin uses that syntax — it's not confirmed as a documented Claude Code hook feature. The safe approach (used here) is to match `Bash` broadly and have `build-error-context.sh` self-filter the command. If a future Claude Code release supports an `if` filter, we can tighten the hook config in a follow-up.
 
-> **Note:** the spec proposed an `if: "Bash(marp *)"` filter at the hook level, but no installed plugin uses that syntax — it's not confirmed as a documented Claude Code hook feature. The safe approach (used here) is to match `Bash` broadly and have `build-error-context.sh` self-filter the command. If a future Claude Code release supports an `if` filter, we can tighten the hook config in a follow-up.
+- [ ] **Step 1: Merge `PostToolUse` into the existing `hooks` object**
+
+The resulting file should look like this (the `PreToolUse` block was already there from Phase 3 — keep it intact):
 
 ```json
 {
   "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Read",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/auto-allow-plugin-reads.sh"
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/auto-allow-plugin-scripts.sh"
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Bash",
@@ -3183,7 +3207,13 @@ git commit -m "feat(hooks): validate-doc.sh nudges fixes for ai-docs writes"
 python3 -c 'import json; json.load(open("hooks/hooks.json"))' && echo "OK"
 ```
 
-- [ ] **Step 3: Commit**
+- [ ] **Step 3: Verify the auto-allow PreToolUse entries survived the merge**
+
+```bash
+python3 -c 'import json; h=json.load(open("hooks/hooks.json"))["hooks"]; assert "PreToolUse" in h and len(h["PreToolUse"])==2 and "PostToolUse" in h and len(h["PostToolUse"])==2, h; print("OK")'
+```
+
+- [ ] **Step 4: Commit**
 
 ```bash
 git add hooks/hooks.json
@@ -3384,7 +3414,7 @@ done
 
 ---
 
-### Task 7.4: Walk all 6 journeys end-to-end
+### Task 7.4: Walk all 8 journeys end-to-end
 
 In Claude Code (with `gh` authenticated, Node 18+, pandoc installed, the plugin loaded):
 
@@ -3448,8 +3478,8 @@ git tag v0.1.0
   - Plugin layout → matches Phase 0–7 file paths
   - 5 skills → Tasks 1.1, 2.6, 3.6, 4.8, 5.2
   - 3 agents → Tasks 2.5, 3.5, 4.7
-  - 2 hooks → Tasks 6.1, 6.2, 6.3
-  - 6 walkthrough journeys → Task 7.4
+  - 4 hooks (auto-allow PreToolUse pair = spec Hook B, shipped in Phase 3 → already in `hooks.json`; Hook A + Hook C → Tasks 6.1, 6.2, 6.3 merge into the same file)
+  - 8 walkthrough journeys (1, 2, 3, 3b, 4, 5, 5b, 6) → Task 7.4
   - File-format conventions → embedded in `recipes/general-html.md` (Task 3.4) + Hook C (Task 6.2)
   - Configuration: scope-detection → Task 4.1
   - Out-of-scope → not implemented (correct)
