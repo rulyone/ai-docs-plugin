@@ -1650,6 +1650,60 @@ Capture failures in `tests/skills/create/manual-smoke.md`; fix in follow-up comm
 
 ---
 
+## Phase 3 → 4 transition notes (resumption brief)
+
+This section is a resumption brief for picking Phase 4 back up after a `/compact` or fresh session. If you're starting Phase 4, read this first; everything you need to be productive is here or one git-log away.
+
+### Phase 3 status: sealed
+
+All 26 Phase 3 tasks completed (3.1–3.6 plus 3.7 manual smoke executed during testing). Most recent Phase 3 commits:
+
+- `5489a8e` `fix(eval): switch tool-call capture from canUseTool to PreToolUse hook` — the eval-architecture fix. canUseTool was unreliable (only fired for some tool calls in default permission mode); PreToolUse hooks fire for every tool call from both parent and subagent. **All four eval cases now pass meaningfully** (1, 2, 3, 6 — see `skills/create/evals/regression-cases.md`); previously 1/2/3 passed vacuously.
+- `0383c53` `docs(eval): correct comment on agent option's resolution rules` — clarified the helpers.ts comment after we discovered the SDK gap.
+
+### SDK bug discovered (relevant for any future test using `agent:`)
+
+`@anthropic-ai/claude-agent-sdk@0.2.128` `Options.agent` doesn't resolve plugin-loaded agent names — silently falls back to default Claude. CLI `--agent` works fine. Workaround: re-declare the agent inline via `agents:` and set `agent:` to the same key. Helper added: `tests/eval/helpers.ts → loadPluginAgentForMainThread(name)`.
+
+Repro artifacts at repo root (`repro.mjs`, `workaround.mjs`, `my-plugin/`, `sdk-issue-draft.md`). Issue draft is paste-ready; **not yet filed** — file when you have a moment.
+
+This affects any future test that wants to run a plugin agent as the main thread (e.g. F1, F2, Case 7 graduation, or any isolated `ai-docs-publisher` testing during Phase 4).
+
+### Recommended addition for Phase 4: `tests/eval/publisher.spec.ts`
+
+Phase 4's `ai-docs-publisher` agent (task 4.7) is the most complex new surface in v0.1.0 — it dispatches `gh api` calls, deals with real GitHub remotes, and has both publish and unpublish modes. Mirror `tests/eval/create-builder.spec.ts` with publisher-specific cases:
+
+- **Pause on rejected `gh api` Bash call** (parallel to Case 1 / 2 in create) — assert no follow-up writes, no further `gh api` invocations
+- **Confirm-before-destructive** for publish skill's update/delete modes — assert the agent reads existing remote state before mutating
+- **Idempotence sanity** — calling publish twice on the same doc shouldn't double-write
+
+Use the existing `runAgent` helper (PreToolUse hooks capture both parent and subagent calls reliably). Add cases to `skills/publish/evals/regression-cases.md` mirroring the create-skill structure.
+
+This is **not on the formal task list** but recommended for v0.1.0 confidence. It's also the kind of test that's easier to write fresh than to back-fill — write it as Phase 4 lands.
+
+### Test infrastructure already in place
+
+- `tests/eval/helpers.ts` — `runAgent`, `lastAssistantText`, `fileWrites`, `calledBashMatching`, `loadPluginAgentForMainThread` (new). DEBUG_EVAL=1 prints tool inputs, results, and sandbox state.
+- `tests/eval/create-builder.spec.ts` — 4 passing cases as templates for Phase 4's publisher.spec.ts.
+- `vitest.config.ts` — `testTimeout: 600_000` (10 min). The orchestrator path can be slow on rejection cases — leave the timeout where it is.
+- `tests/integrity.bats` — static cross-file checks (5 cases). Add a new check when a Phase 4 SKILL.md introduces a new `subagent_type` reference.
+- `tests/helpers.bash` — bats helpers (setup_tmp_test_dir, stub_bin, etc.). Phase 4 bats tests should reuse these.
+- `hooks/auto-allow-plugin-reads.sh` + `hooks/auto-allow-plugin-scripts.sh` — already auto-approve plugin-internal Read and Bash invocations. Phase 4 publish scripts will benefit from this.
+
+### Deferred from Phase 3
+
+- **Case 7** (build pipeline on iteration) — manual, deferred to F2. Once `loadPluginAgentForMainThread()` is used by a new test, Case 7 could graduate to programmatic *before* F2 ships (the test would currently fail red, then go green when F2's hook lands).
+- **Phase 2.7 / 3.7 manual E2E smoke tests** — task list shows pending; in practice, both have been exercised manually during Phase 3 testing. Mark complete or leave open per your preference.
+
+### What to read before starting Phase 4
+
+1. `docs/superpowers/plans/2026-05-03-ai-docs-plugin-implementation.md` — the Phase 4 task list begins immediately after this section.
+2. `skills/create/SKILL.md` and `agents/ai-docs-builder.md` — pattern reference for Phase 4's publish skill + agent.
+3. `tests/eval/helpers.ts` — `runAgent` API + workaround helper.
+4. `tests/eval/create-builder.spec.ts` — eval pattern to mirror.
+
+---
+
 ## Phase 4 — `publish` skill (most complex; remote-only via `gh api`)
 
 ### Task 4.1: `_config.sh` — scope-detected config read/write

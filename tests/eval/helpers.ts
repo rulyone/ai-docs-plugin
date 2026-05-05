@@ -23,6 +23,48 @@ export type RunResult = {
 };
 
 /**
+ * Load a plugin agent's definition for use as the main-thread agent.
+ *
+ * Workaround for an SDK gap: `Options.agent` doesn't resolve names from the
+ * plugin registry (despite the JSDoc claim that it's "equivalent to the
+ * `--agent` CLI flag"). Plugin agents are registered as subagent candidates
+ * for the `Agent` tool only. To run a plugin agent as the main thread, we have
+ * to re-declare it inline via `agents:` AND set `agent:` to the same key.
+ *
+ * Repro and SDK issue: see sdk-issue-draft.md + repro.mjs / workaround.mjs at
+ * the repo root.
+ *
+ * Usage:
+ *
+ *   const builder = loadPluginAgentForMainThread("ai-docs-builder");
+ *   await runAgent({
+ *     agentName: "ai-docs-builder",
+ *     brief: "...",
+ *     extraOptions: {
+ *       agents: { "ai-docs-builder": builder },
+ *       agent:  "ai-docs-builder",
+ *     },
+ *   });
+ *
+ * Without this, `runAgent` exercises the realistic main-Claude → create-skill
+ * → builder-subagent path. With this, the builder is the main thread —
+ * useful for isolated tests that need to assert on the builder's behavior
+ * without orchestrator noise (e.g. Case 7 in regression-cases.md).
+ */
+export function loadPluginAgentForMainThread(name: string): {
+  description: string;
+  prompt: string;
+  model: "inherit";
+} {
+  const file = readFileSync(resolve(REPO_ROOT, "agents", `${name}.md`), "utf8");
+  const m = file.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/);
+  if (!m) throw new Error(`agent file ${name}.md has no frontmatter`);
+  const description = m[1].match(/^description:\s*(.+)$/m)?.[1] ?? "";
+  const prompt = m[2].replace(/\$\{CLAUDE_PLUGIN_ROOT\}/g, REPO_ROOT);
+  return { description, prompt, model: "inherit" };
+}
+
+/**
  * Run one of the plugin's agents against a brief and capture every tool call it
  * attempts.
  *
