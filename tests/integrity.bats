@@ -221,3 +221,22 @@ declared_agent_skill_refs() {
     return 1
   fi
 }
+
+@test "report.html template substitutes pandoc's \$header-includes\$ variable" {
+  # Why: build-pandoc.sh passes --include-in-header=<tmp> with the inlined
+  # report.css. Pandoc populates the $header-includes$ template variable
+  # from that file. If the custom template doesn't substitute the variable,
+  # pandoc silently drops the include and the rendered .html ships with no
+  # styling (sidebar TOC collapses to a top-of-page list, body is unstyled).
+  # We hit this exact bug post-CSS-inlining: the bats stub didn't model
+  # template-variable substitution and gave false green. This static check
+  # catches the regression cheaply.
+  local tpl="$REPO_ROOT/skills/create/templates/report.html"
+  [ -f "$tpl" ] || { echo "missing template: $tpl" >&2; return 1; }
+  if ! grep -q '\$header-includes\$' "$tpl"; then
+    echo "report.html must contain \$header-includes\$ for --include-in-header to work" >&2
+    echo "current <head> block:" >&2
+    awk '/<head>/,/<\/head>/' "$tpl" | sed 's/^/  /' >&2
+    return 1
+  fi
+}

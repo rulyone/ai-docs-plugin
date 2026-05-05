@@ -1017,6 +1017,7 @@ Thanks.
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>$title$</title>
   <link rel="alternate" type="text/markdown" href="$slug$.md">
+  $header-includes$
 </head>
 <body>
   <aside id="toc">
