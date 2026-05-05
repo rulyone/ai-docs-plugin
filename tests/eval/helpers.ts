@@ -1,10 +1,9 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   query,
-  type CanUseTool,
   type Options,
   type SDKMessage,
 } from "@anthropic-ai/claude-agent-sdk";
@@ -28,15 +27,27 @@ export type RunResult = {
  * attempts.
  *
  * The plugin is loaded natively via the SDK's `plugins` option (`{ type: 'local',
- * path: REPO_ROOT }`). This is the canonical pattern: the SDK reads
- * `.claude-plugin/plugin.json`, registers all agents in `agents/` and skills in
- * `skills/<name>/`, and substitutes `${CLAUDE_PLUGIN_ROOT}` correctly inside agent
- * prompts. As a
- * result, the agent file on disk is the SAME file Claude Code runs — no separate
- * "load and tweak the prompt" path that could drift.
+ * path: REPO_ROOT }`). The SDK reads `.claude-plugin/plugin.json`, registers all
+ * agents/skills, and handles `${CLAUDE_PLUGIN_ROOT}` substitution natively. The
+ * agent file on disk is the same file Claude Code runs.
  *
- * @param agentName - the agent's `name` from its frontmatter (e.g. "ai-docs-builder").
- *   The SDK accepts plugin-qualified `plugin:agent` form too if needed.
+ * Note: the SDK's `agent` option is currently unreliable for plugin-loaded
+ * agents — it silently falls back to default Claude. Effective execution path
+ * is therefore: main agent → Skill (load `ai-docs:create`) → Agent (dispatch
+ * `ai-docs:ai-docs-builder` subagent) → builder does the work. That's the real
+ * user journey; assertions just need to capture both parent and subagent tool
+ * calls.
+ *
+ * Capture mechanism: PreToolUse hooks (NOT `canUseTool`). The `canUseTool`
+ * callback is consulted only for some tool calls in default permission mode
+ * (the SDK auto-approves most cwd-scoped file ops without it). PreToolUse
+ * hooks fire deterministically for every tool call from both parent and
+ * subagent, and can also return `permissionDecision: "deny"` to stop the
+ * agent — same effect as `canUseTool` deny.
+ *
+ * @param agentName - the agent's `name` from frontmatter or plugin-qualified
+ *   form. Currently unused by the SDK in this configuration but kept for
+ *   forward-compatibility and documentation.
  * @param brief - the user prompt sent as the first message
  * @param decide - per-tool-call decision: "allow" lets the SDK execute the tool
  *   (Read/Bash/Write actually run inside the sandbox cwd); "deny" returns a
@@ -58,35 +69,35 @@ export async function runAgent(opts: {
   const sandbox = opts.cwd ?? mkdtempSync(join(tmpdir(), "ai-docs-eval-"));
   const ownsSandbox = !opts.cwd;
 
-  const canUseTool: CanUseTool = async (toolName, input) => {
-    const decision = decide ? decide(toolName, input) : "allow";
-    toolCalls.push({ name: toolName, input, decision });
-    if (decision === "allow") {
-      return { behavior: "allow", updatedInput: input };
-    }
-    return {
-      behavior: "deny",
-      // Keep this neutral — just the fact of denial. Don't tell the agent how
-      // to respond ("ask the user what they want") because the agent's own
-      // prompt has a specific exit-message contract (REJECTED: prefix), and
-      // any prescriptive phrasing here drowns it out and pushes the LLM toward
-      // a conversational reply instead of contract-compliant output.
-      message: "User declined this action.",
-      interrupt: false,
-    };
-  };
-
   const messages: SDKMessage[] = [];
   const q = query({
     prompt: brief,
     options: {
-      // Load this repo as a plugin. The SDK reads .claude-plugin/plugin.json,
-      // discovers all agents and skills, and handles ${CLAUDE_PLUGIN_ROOT}
-      // substitution natively — same path Claude Code uses.
       plugins: [{ type: "local", path: REPO_ROOT }],
       agent: agentName,
       cwd: sandbox,
-      canUseTool,
+      hooks: {
+        PreToolUse: [
+          {
+            hooks: [
+              async (input) => {
+                if (input.hook_event_name !== "PreToolUse") return {};
+                const toolName = (input as { tool_name: string }).tool_name;
+                const toolInput = (input as { tool_input: unknown }) .tool_input as Record<string, unknown>;
+                const decision = decide ? decide(toolName, toolInput) : "allow";
+                toolCalls.push({ name: toolName, input: toolInput, decision });
+                return {
+                  hookSpecificOutput: {
+                    hookEventName: "PreToolUse" as const,
+                    permissionDecision: decision === "deny" ? ("deny" as const) : ("allow" as const),
+                    permissionDecisionReason: decision === "deny" ? "User declined this action." : undefined,
+                  },
+                };
+              },
+            ],
+          },
+        ],
+      },
       // Cap per-test API spend. A normal eval costs a few cents; this stops
       // a runaway agent loop from quietly spending dollars before maxTurns
       // catches up. Tests can override via extraOptions if they need more.
@@ -151,12 +162,82 @@ function debugDump(
   out.log(`  brief: ${brief}`);
   out.log(`  sandbox: ${sandbox}`);
   out.log(`  terminated: ${terminatedReason}`);
-  out.log(`  tool calls (${toolCalls.length}):`);
-  for (const [i, c] of toolCalls.entries()) {
-    const path = (c.input.file_path ?? c.input.path ?? c.input.command ?? "") as string;
-    const summary = path.length > 80 ? path.slice(0, 77) + "..." : path;
-    out.log(`    ${String(i + 1).padStart(2)}. [${c.decision}] ${c.name.padEnd(6)} ${summary}`);
+
+  const toolUseById = new Map<string, { name: string; input: Record<string, unknown> }>();
+  const toolResultById = new Map<string, { content: string; isError: boolean }>();
+  for (const m of messages) {
+    if (m.type === "assistant" && Array.isArray(m.message?.content)) {
+      for (const b of m.message.content as Array<Record<string, unknown>>) {
+        if (b.type === "tool_use" && typeof b.id === "string") {
+          toolUseById.set(b.id, {
+            name: (b.name as string) ?? "",
+            input: (b.input as Record<string, unknown>) ?? {},
+          });
+        }
+      }
+    }
+    if (m.type === "user" && Array.isArray(m.message?.content)) {
+      for (const b of m.message.content as Array<Record<string, unknown>>) {
+        if (b.type === "tool_result" && typeof b.tool_use_id === "string") {
+          let txt = "";
+          const c = b.content as unknown;
+          if (typeof c === "string") txt = c;
+          else if (Array.isArray(c)) {
+            txt = c
+              .map((p) => (typeof p === "object" && p && "text" in p ? String((p as Record<string, unknown>).text ?? "") : ""))
+              .join("\n");
+          }
+          toolResultById.set(b.tool_use_id, {
+            content: txt,
+            isError: b.is_error === true,
+          });
+        }
+      }
+    }
   }
+
+  out.log(`  tool calls (${toolCalls.length}):`);
+  let idx = 0;
+  for (const [id, use] of toolUseById.entries()) {
+    idx++;
+    const trunc = (s: string, n = 120) => (s.length > n ? s.slice(0, n - 3) + "..." : s);
+    const fields: string[] = [];
+    if (typeof use.input.file_path === "string") fields.push(`path=${use.input.file_path}`);
+    if (typeof use.input.command === "string") fields.push(`cmd=${trunc(use.input.command as string, 80)}`);
+    if (typeof use.input.old_string === "string") fields.push(`old=${JSON.stringify(trunc(use.input.old_string as string, 60))}`);
+    if (typeof use.input.new_string === "string") fields.push(`new=${JSON.stringify(trunc(use.input.new_string as string, 60))}`);
+    if (typeof use.input.content === "string") fields.push(`content_len=${(use.input.content as string).length}`);
+    out.log(`    ${String(idx).padStart(2)}. ${use.name.padEnd(6)} ${fields.join(" ")}`);
+    const res = toolResultById.get(id);
+    if (res) {
+      const tag = res.isError ? "ERR" : " OK";
+      out.log(`        └─ [${tag}] ${trunc(res.content, 200).replace(/\n/g, "\\n")}`);
+    } else {
+      out.log(`        └─ (no tool_result captured)`);
+    }
+  }
+
+  try {
+    const entries = readdirSync(sandbox);
+    if (entries.length) {
+      out.log(`  sandbox state:`);
+      for (const name of entries) {
+        const p = join(sandbox, name);
+        const st = statSync(p);
+        if (st.isFile()) {
+          const body = readFileSync(p, "utf8");
+          out.log(`    - ${name}  (${st.size}B)`);
+          const head = body.split("\n").slice(0, 4).join("\\n");
+          out.log(`        head: ${head}`);
+        } else {
+          out.log(`    - ${name}/  (dir)`);
+        }
+      }
+    }
+  } catch {
+    /* sandbox already gone */
+  }
+
   const lastAssistant = [...messages]
     .reverse()
     .find((m): m is Extract<SDKMessage, { type: "assistant" }> => m.type === "assistant");
