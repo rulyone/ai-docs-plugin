@@ -20,18 +20,24 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TPL="$SCRIPT_DIR/../templates/report.html"
 CSS_SRC="$SCRIPT_DIR/../templates/report.css"
 
+# Inline report.css as a <style> block via pandoc's --include-in-header so the
+# rendered .html is fully self-contained (no sibling .css file). Keeps the
+# .md+.html pair convention that the publisher relies on, and matches the
+# spec's "Inline CSS minimal, at end of <head>" rule for AI-first docs.
+HEADER_INCLUDE="$(mktemp)"
+trap 'rm -f "$HEADER_INCLUDE"' EXIT
+{ printf '<style>\n'; cat "$CSS_SRC"; printf '\n</style>\n'; } > "$HEADER_INCLUDE"
+
 # Pandoc renders to OUTPUT using TPL. The template references slug + alternate link.
 pandoc "$INPUT" \
   --from markdown --to html5 \
   --standalone \
   --toc --toc-depth=3 \
   --template="$TPL" \
+  --include-in-header="$HEADER_INCLUDE" \
   --metadata "title=$(grep -m1 '^# ' "$INPUT" | sed -E 's/^# +//' || echo "$SLUG")" \
   --metadata "slug=$SLUG" \
   -o "$OUTPUT"
-
-# Copy report.css alongside the output (template references it relatively).
-cp "$CSS_SRC" "$(dirname "$OUTPUT")/report.css"
 
 # Defensive: ensure the AI-source link is present even if the template was customized.
 if ! grep -q 'rel="alternate" type="text/markdown"' "$OUTPUT"; then

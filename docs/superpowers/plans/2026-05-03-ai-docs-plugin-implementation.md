@@ -1017,7 +1017,6 @@ Thanks.
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>$title$</title>
   <link rel="alternate" type="text/markdown" href="$slug$.md">
-  <link rel="stylesheet" href="report.css">
 </head>
 <body>
   <aside id="toc">
@@ -1237,6 +1236,23 @@ echo "<html><head><title>April incident</title><link rel=\"alternate\" type=\"te
   grep -q 'rel="alternate"' postmortem.html
 }
 
+@test "inlines report.css into rendered html and writes no sibling .css" {
+  cat > postmortem.md <<'MD'
+# April incident
+
+## Summary
+Stuff broke.
+MD
+  # Stub honors --include-in-header by inlining the file's contents into the output's <head>.
+  stub_bin pandoc $'#!/bin/bash\nINCLUDE=""\nOUT=""\nwhile [[ "$#" -gt 0 ]]; do\n  case "$1" in\n    -o) OUT="$2"; shift 2 ;;\n    --include-in-header=*) INCLUDE="${1#--include-in-header=}"; shift ;;\n    --include-in-header) INCLUDE="$2"; shift 2 ;;\n    *) shift ;;\n  esac\ndone\nINCLUDED=""\nif [[ -n "$INCLUDE" && -f "$INCLUDE" ]]; then INCLUDED=$(cat "$INCLUDE"); fi\nprintf \'<html><head><title>April incident</title><link rel="alternate" type="text/markdown" href="postmortem.md">%s</head><body><main><article>Stuff broke.</article></main></body></html>\' "$INCLUDED" > "$OUT"\n'
+  run "$SCRIPT" postmortem.md
+  [ "$status" -eq 0 ]
+  [ -f postmortem.html ]
+  grep -q '<style>' postmortem.html
+  grep -q 'aside#toc' postmortem.html
+  [ ! -f report.css ]
+}
+
 @test "fails if input is not .md" {
   run "$SCRIPT" foo.txt
   [ "$status" -ne 0 ]
@@ -1274,18 +1290,24 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TPL="$SCRIPT_DIR/../templates/report.html"
 CSS_SRC="$SCRIPT_DIR/../templates/report.css"
 
+# Inline report.css as a <style> block via pandoc's --include-in-header so the
+# rendered .html is fully self-contained (no sibling .css file). Keeps the
+# .md+.html pair convention that the publisher relies on, and matches the
+# spec's "Inline CSS minimal, at end of <head>" rule for AI-first docs.
+HEADER_INCLUDE="$(mktemp)"
+trap 'rm -f "$HEADER_INCLUDE"' EXIT
+{ printf '<style>\n'; cat "$CSS_SRC"; printf '\n</style>\n'; } > "$HEADER_INCLUDE"
+
 # Pandoc renders to OUTPUT using TPL. The template references slug + alternate link.
 pandoc "$INPUT" \
   --from markdown --to html5 \
   --standalone \
   --toc --toc-depth=3 \
   --template="$TPL" \
+  --include-in-header="$HEADER_INCLUDE" \
   --metadata "title=$(grep -m1 '^# ' "$INPUT" | sed -E 's/^# +//' || echo "$SLUG")" \
   --metadata "slug=$SLUG" \
   -o "$OUTPUT"
-
-# Copy report.css alongside the output (template references it relatively).
-cp "$CSS_SRC" "$(dirname "$OUTPUT")/report.css"
 
 # Defensive: ensure the AI-source link is present even if the template was customized.
 if ! grep -q 'rel="alternate" type="text/markdown"' "$OUTPUT"; then
@@ -1464,12 +1486,13 @@ If absent, the script extracts the first `# H1` for the page title.
 
 - A `<main id="content"><article>...</article></main>` body
 - `<aside id="toc">...</aside>` sidebar (sticky, scrollable)
-- The `<link rel="alternate">` and `<link rel="stylesheet" href="report.css">`
+- The `<link rel="alternate" type="text/markdown">` pointing to the paired `.md` source
+- A `<style>` block in `<head>` containing `report.css` inlined verbatim (so the rendered `.html` is fully self-contained — no sibling `.css` file)
 
 ## Build prerequisites
 
 - `pandoc` (assumed installed; install with `brew install pandoc` or your package manager)
-- The `report.css` file is copied next to the output, so the report works as a self-contained pair when published
+- `build-pandoc.sh` inlines `report.css` into the rendered `.html` via pandoc's `--include-in-header`, so each report ships as a single `.html` (plus its `.md` source) and the publisher's `.md`+`.html` pair convention holds
 ```
 
 - [ ] **Step 4: Commit**

@@ -41,9 +41,10 @@ If absent, the script extracts the first `# H1` for the page title.
 
 - A `<main id="content"><article>...</article></main>` body
 - `<aside id="toc">...</aside>` sidebar (sticky, scrollable)
-- The `<link rel="alternate">` and `<link rel="stylesheet" href="report.css">`
+- The `<link rel="alternate" type="text/markdown">` pointing to the paired `.md` source
+- A `<style>` block in `<head>` containing `report.css` inlined verbatim (no sibling `.css` file is written)
 
 ## Build prerequisites
 
 - `pandoc` (assumed installed; install with `brew install pandoc` or your package manager)
-- The `report.css` file is copied next to the output, so the report works as a self-contained pair when published
+- `build-pandoc.sh` inlines `report.css` into the rendered `.html` via pandoc's `--include-in-header`, so each report ships as a single `.html` (plus its `.md` source) — the publisher's `.md`+`.html` pair convention holds and there's no third file to ship with each report
