@@ -41,10 +41,10 @@ You are the **ai-docs publisher agent**. The main agent dispatches you with a mo
    - Surface: "Proposing: `<folder>/<date>/<slug>.{html,md}`. Press enter to accept, or type any custom folder tree."
    - Use the user's reply verbatim if they override.
 6. **Re-check** the chosen `DEST_PATH` for collision via a quick `find-remote.sh` (the user may have typed a path that already exists). If collision and the user hasn't already confirmed overwrite, ask again.
-7. PUT both files (publish.sh auto-detects create vs update via SHA presence — same script, both modes):
-   - `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/publish.sh --repo "$REPO" --src ./<slug>.md --dest <dest>/<slug>.md --message "<verb> <slug>"`
-   - `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/publish.sh --repo "$REPO" --src ./<slug>.html --dest <dest>/<slug>.html --message "<verb> <slug>"`
+7. PUT both files in ONE atomic commit. `publish.sh` uses the Git Trees API to bundle multiple `--pair` entries into a single commit → a single Pages build → a single permission prompt for the user:
+   - `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/publish.sh --repo "$REPO" --message "<verb> <slug>" --pair "./<slug>.md:<dest>/<slug>.md" --pair "./<slug>.html:<dest>/<slug>.html"`
    - `<verb>` = `Add` for new, `Update` when overwriting (cosmetic — only affects the commit message).
+   - **Always pass both pairs in one call** when both files exist. Issuing two separate `publish.sh` invocations would defeat the bundling and create two commits / two Pages builds — that's the failure mode the Trees API design avoids.
 8. Construct the live URL: `https://<owner>.github.io/<repo>/<dest>/<slug>.html`.
 9. Return success per the Output contract.
 

@@ -7,7 +7,7 @@ The publisher agent treats hosting as pluggable; this is the only adapter shippe
 | Operation | Inputs | Output | Implementation |
 |---|---|---|---|
 | `init(owner, repo, visibility)` | strings | side effect: repo + Pages exist; config persisted | `setup-wizard.sh --owner <o> --repo <r> --visibility <v>` |
-| `publish(repo, src, dest, message)` | repo string + local path + remote path + commit message | side effect: file exists at remote path, served by Pages | `publish.sh --repo <repo> --src <src> --dest <dest> --message <msg>` |
+| `publish(repo, message, pairs)` | repo string + commit message + one-or-more `<src>:<dest>` pairs | side effect: all files exist at their remote paths in ONE commit; Pages serves them | `publish.sh --repo <repo> --message <msg> --pair <src>:<dest> [--pair ...]` |
 | `delete(repo, dest, sha, message)` | repo string + remote path + SHA + commit message | side effect: file gone | `delete.sh --repo <repo> --path <dest> --sha <sha> --message <msg>` |
 | `find(repo, slug)` | repo string + slug | path<TAB>sha lines on stdout | `find-remote.sh --repo <repo> --slug <slug>` |
 | `status(repo)` | repo string | recent commits + Pages build state on stdout | `status.sh --repo <repo>` |
@@ -40,4 +40,18 @@ The plugin is **remote-only**: every operation is a `gh api` call. We do not clo
 - No disk space / cleanup concerns.
 - The user can always `git clone` themselves if they want a working tree.
 
-Trade-off: each publish/delete is one API call **per file**, so a publish of `<slug>.{md,html}` produces 2 commits in git history. Bundling via the Trees API is deferred to a v2 adapter improvement.
+## Atomic publish (Trees API)
+
+`publish(...)` accepts multiple `<src>:<dest>` pairs and lands them in a **single commit** via the Git Trees API. The flow is:
+
+1. `GET /repos/X` → resolve `default_branch`
+2. `GET /repos/X/git/ref/heads/<branch>` → parent commit SHA
+3. `GET /repos/X/git/commits/<sha>` → parent tree SHA
+4. `POST /repos/X/git/blobs` (one per file) → blob SHAs (base64-encoded content)
+5. `POST /repos/X/git/trees` with `base_tree=parent` and the new blob entries → new tree SHA
+6. `POST /repos/X/git/commits` with the new tree + parent → new commit SHA
+7. `PATCH /repos/X/git/refs/heads/<branch>` → fast-forward the branch ref
+
+Result: a `<slug>.{md,html}` publish produces ONE commit, ONE Pages build, and ONE permission prompt for the end user. Without bundling, the same operation would produce 2 commits, 2 Pages builds (rate-limit pressure on the free tier's 10/hour ceiling), and 2 prompts.
+
+`delete(...)` is still per-file via the Contents API in v1. Bundling deletes is a v3 follow-up.

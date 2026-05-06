@@ -128,20 +128,42 @@ teardown() { teardown_tmp_test_dir; }
 # either approve the default or DENY to redirect to a different folder/name.
 # This is the deterministic gate that prompt-level "ask before publish"
 # instructions can't reliably enforce.
-@test "publish.sh emits ask + rich reason with live URL preview" {
+@test "publish.sh single pair emits ask + rich reason with live URL preview" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --src ./q2.md --dest decks/2026-05-03/q2.md --message Add"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add --pair ./q2.html:decks/2026-05-03/q2.html"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
   [[ "$output" == *'"permissionDecision":"ask"'* ]]
   [[ "$output" == *"PUBLISH"* ]]
-  [[ "$output" == *"alice/ai-docs/decks/2026-05-03/q2.md"* ]]
-  [[ "$output" == *"https://alice.github.io/ai-docs/decks/2026-05-03/q2.md"* ]]
+  [[ "$output" == *"alice/ai-docs"* ]]
+  [[ "$output" == *"decks/2026-05-03/q2.html"* ]]
+  [[ "$output" == *"https://alice.github.io/ai-docs/decks/2026-05-03/q2.html"* ]]
   [[ "$output" == *"DENY"* ]]
   [[ "$output" == *"different folder"* ]]
+}
+
+@test "publish.sh multi-pair (md+html) lists both dests; URL preview prefers .html" {
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add --pair ./q2.md:decks/2026-05-03/q2.md --pair ./q2.html:decks/2026-05-03/q2.html"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+  # Both destinations appear in the reason.
+  [[ "$output" == *"decks/2026-05-03/q2.md"* ]]
+  [[ "$output" == *"decks/2026-05-03/q2.html"* ]]
+  # Reason mentions atomic / one commit.
+  [[ "$output" == *"atomic commit"* ]]
+  # Live URL preview prefers the .html (user-facing rendered page) over the
+  # .md (source). The .md was passed first; the URL line should still
+  # point at the .html.
+  [[ "$output" == *"https://alice.github.io/ai-docs/decks/2026-05-03/q2.html"* ]]
+  [[ "$output" != *"https://alice.github.io/ai-docs/decks/2026-05-03/q2.md"* ]]
 }
 
 @test "delete.sh emits ask + rich reason with deletion preview" {
@@ -174,14 +196,14 @@ teardown() { teardown_tmp_test_dir; }
   [[ "$output" == *"DENY"* ]]
 }
 
-@test "publish.sh with malformed args (missing --dest) falls through silently" {
-  # If we can't parse the resolved destination, fall through rather than
-  # ship a half-built reason. The user still sees the default permission
-  # prompt with the raw command line.
+@test "publish.sh with malformed args (no --pair) falls through silently" {
+  # If we can't parse a destination, fall through rather than ship a
+  # half-built reason. The user still sees the default permission prompt
+  # with the raw command line.
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --src ./q2.md --message Add"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]

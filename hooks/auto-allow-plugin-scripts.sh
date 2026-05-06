@@ -102,12 +102,24 @@ case "$first_token" in
         # Parse args to build a script-specific preview. We already rejected
         # metacharacters above, so word-splitting on spaces is safe.
         IFS=' ' read -ra _args <<< "$command_str"
-        repo=""; dest=""; rpath=""; owner=""; vis=""
+        repo=""; rpath=""; owner=""; vis=""
+        pair_dests=""
         i=1
         while (( i < ${#_args[@]} )); do
           case "${_args[i]:-}" in
             --repo)        repo="${_args[i+1]:-}";  i=$((i+2)) ;;
-            --dest)        dest="${_args[i+1]:-}";  i=$((i+2)) ;;
+            --pair)
+              # publish.sh: --pair <src>:<dest>. We display the dest only.
+              p="${_args[i+1]:-}"
+              if [[ -n "$p" ]]; then
+                if [[ -z "$pair_dests" ]]; then
+                  pair_dests="${p#*:}"
+                else
+                  pair_dests="$pair_dests"$'\n  - '"${p#*:}"
+                fi
+              fi
+              i=$((i+2))
+              ;;
             --path)        rpath="${_args[i+1]:-}"; i=$((i+2)) ;;
             --owner)       owner="${_args[i+1]:-}"; i=$((i+2)) ;;
             --visibility)  vis="${_args[i+1]:-}";   i=$((i+2)) ;;
@@ -118,10 +130,31 @@ case "$first_token" in
         reason=""
         case "$script_name" in
           publish.sh)
-            if [[ -n "$repo" && -n "$dest" ]]; then
+            if [[ -n "$repo" && -n "$pair_dests" ]]; then
               owner_part="${repo%%/*}"
               repo_part="${repo##*/}"
-              reason="About to PUBLISH to: $repo/$dest"$'\n\n'"Live URL after deploy: https://$owner_part.github.io/$repo_part/$dest"$'\n\n'"Want a different folder? DENY this prompt and tell the agent your preferred destination (e.g. \"clients/acme/\" or \"archive/\")."
+              # Live URL preview: prefer the .html dest (what the user sees
+              # in a browser) over the .md source. If neither, use the
+              # first dest as written.
+              url_dest=""
+              while IFS= read -r line; do
+                line="${line#  - }"  # strip optional bullet prefix
+                if [[ "$line" == *.html ]]; then
+                  url_dest="$line"
+                  break
+                fi
+              done <<< "$pair_dests"
+              if [[ -z "$url_dest" ]]; then
+                url_dest="${pair_dests%%$'\n'*}"
+              fi
+              # If multiple pairs, render them as a bullet list; otherwise
+              # just show the single dest inline.
+              if [[ "$pair_dests" == *$'\n'* ]]; then
+                paths_block="  - $pair_dests"
+              else
+                paths_block="$pair_dests"
+              fi
+              reason="About to PUBLISH to $repo (one atomic commit):"$'\n'"$paths_block"$'\n\n'"Live URL after deploy: https://$owner_part.github.io/$repo_part/$url_dest"$'\n\n'"Want a different folder? DENY this prompt and tell the agent your preferred destination (e.g. \"clients/acme/\" or \"archive/\")."
             fi
             ;;
           delete.sh)

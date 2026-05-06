@@ -8,62 +8,135 @@ setup() {
 }
 teardown() { teardown_tmp_test_dir; }
 
-# Stub bypasses jq, so the GET-sha call (which uses --jq '.sha') receives an
-# empty stdout when the file does not exist remotely. The script captures that
-# into EXISTING_SHA="" and PUTs without sha.
-@test "PUT without sha when remote does not have file (= create)" {
+# The new signature uses --pair <src>:<dest> (repeatable) and produces a
+# single atomic commit via the Trees API:
+#   1) GET repos/X → default_branch
+#   2) GET repos/X/git/ref/heads/<branch> → parent commit SHA
+#   3) GET repos/X/git/commits/<sha> → parent tree SHA
+#   4) POST repos/X/git/blobs (one per file) → blob SHAs
+#   5) POST repos/X/git/trees → new tree SHA
+#   6) POST repos/X/git/commits → new commit SHA
+#   7) PATCH repos/X/git/refs/heads/<branch> → updated
+#
+# Tests stub gh and bypass jq, so each stub branch emits the post-jq output
+# the script captures.
+
+# Build a stub gh that walks the Trees API flow. Captures the tree-POST
+# body so tests can assert that multiple blobs were stitched into one
+# tree. Patterns are ordered most-specific first; the trailing default
+# catches the `repos/<owner>/<repo>` GET (default_branch lookup).
+stub_gh_trees_flow() {
+  local capture_file="${1:-/dev/null}"
+  stub_bin gh "#!/bin/bash
+url=\"\$2\"
+is_post=0; is_patch=0
+for a in \"\$@\"; do
+  [[ \"\$a\" == \"POST\" ]] && is_post=1
+  [[ \"\$a\" == \"PATCH\" ]] && is_patch=1
+done
+case \"\$url\" in
+  */git/ref/heads/*) echo 'parent-commit-sha-1234'; exit 0 ;;
+  */git/commits/*)  echo 'parent-tree-sha-5678'; exit 0 ;;
+  */git/commits)    echo 'new-commit-sha-9999'; exit 0 ;;
+  */git/blobs)
+    cat >> '$capture_file'
+    printf '\\n---blob-sep---\\n' >> '$capture_file'
+    echo 'blob-sha-aaa'; exit 0
+    ;;
+  */git/trees)
+    cat > '$capture_file.tree'
+    echo 'new-tree-sha-bbb'; exit 0
+    ;;
+  */git/refs/heads/*)
+    if [[ \$is_patch -eq 1 ]]; then echo '{}'; exit 0; fi
+    ;;
+esac
+# Default: default_branch GET on repos/<owner>/<repo>.
+echo 'main'
+exit 0
+"
+}
+
+@test "single-pair publish drives the full Trees API flow" {
   echo "<html>x</html>" > q2.html
-  stub_bin gh $'#!/bin/bash
-# Detect PUT: the script passes "-X PUT" on writes.
-IS_PUT=0
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  : > "$capture"
+  stub_gh_trees_flow "$capture"
+  run "$SCRIPT" --repo alice/ai-docs --message "Add q2" --pair "q2.html:decks/q2.html"
+  [ "$status" -eq 0 ]
+  # One blob was created (one body before --- separator).
+  [ -s "$capture" ]
+  [ "$(grep -c -- '---blob-sep---' "$capture")" -eq 1 ]
+  # Tree body lists exactly one entry at the expected path.
+  # jq pretty-prints `"path": "value"` (with space) — match either form.
+  test -f "$capture.tree"
+  grep -qE '"path":[[:space:]]*"decks/q2\.html"' "$capture.tree"
+}
+
+@test "two-pair publish bundles md+html into ONE tree (one commit, one build)" {
+  echo "# Q2" > q2.md
+  echo "<html>x</html>" > q2.html
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  : > "$capture"
+  stub_gh_trees_flow "$capture"
+  run "$SCRIPT" --repo alice/ai-docs --message "Add q2" \
+    --pair "q2.md:decks/2026-05-03/q2.md" \
+    --pair "q2.html:decks/2026-05-03/q2.html"
+  [ "$status" -eq 0 ]
+  # Two blob bodies were posted (two --- separators).
+  [ "$(grep -c -- '---blob-sep---' "$capture")" -eq 2 ]
+  # Single tree body with both entries.
+  test -f "$capture.tree"
+  grep -qE '"path":[[:space:]]*"decks/2026-05-03/q2\.md"' "$capture.tree"
+  grep -qE '"path":[[:space:]]*"decks/2026-05-03/q2\.html"' "$capture.tree"
+  # Tree references the parent (base_tree).
+  grep -qE '"base_tree":[[:space:]]*"parent-tree-sha-5678"' "$capture.tree"
+}
+
+@test "fails when a src file does not exist" {
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  stub_gh_trees_flow "$capture"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --pair "nope.md:decks/x.md"
+  [ "$status" -ne 0 ]
+}
+
+@test "fails on missing required args" {
+  run "$SCRIPT" --repo alice/ai-docs --message "x"
+  [ "$status" -ne 0 ]
+  run "$SCRIPT" --repo alice/ai-docs --pair "a.md:b.md"
+  [ "$status" -ne 0 ]
+  run "$SCRIPT" --message "x" --pair "a.md:b.md"
+  [ "$status" -ne 0 ]
+}
+
+@test "uses the repo's default branch (not hard-coded main)" {
+  echo "x" > q2.md
+  # Custom stub: default_branch is master. Script should read it and use
+  # refs/heads/master, never main.
+  stub_bin gh '#!/bin/bash
+url="$2"
+is_post=0; is_patch=0
 for a in "$@"; do
-  if [[ "$a" == "PUT" ]]; then IS_PUT=1; break; fi
+  [[ "$a" == "POST" ]] && is_post=1
+  [[ "$a" == "PATCH" ]] && is_patch=1
 done
-if [[ $IS_PUT -eq 0 ]]; then
-  # GET sha call. File does not exist → emit empty (post-jq for missing field).
-  echo ""
-  exit 0
-fi
-# PUT call — fail if any sha=... field was passed (= update path, not create).
-for a in "$@"; do
-  if [[ "$a" == sha=* ]]; then
-    echo "unexpected sha on create" >&2
-    exit 1
-  fi
-done
+case "$url" in
+  */git/ref/heads/main)         echo "MUST NOT request main" >&2; exit 1 ;;
+  */git/refs/heads/main)
+    if [[ $is_patch -eq 1 ]]; then echo "MUST NOT patch main" >&2; exit 1; fi
+    ;;
+esac
+case "$url" in
+  */git/ref/heads/master)        echo "parent-commit-sha-1234"; exit 0 ;;
+  */git/commits/*)               echo "parent-tree-sha-5678"; exit 0 ;;
+  */git/commits)                 echo "new-commit-sha-9999"; exit 0 ;;
+  */git/blobs)                   cat >/dev/null; echo "blob-sha-aaa"; exit 0 ;;
+  */git/trees)                   cat >/dev/null; echo "new-tree-sha-bbb"; exit 0 ;;
+  */git/refs/heads/master)       echo "{}"; exit 0 ;;
+esac
+echo "master"
 exit 0
 '
-  run "$SCRIPT" --repo alice/ai-docs --src q2.html --dest decks/2026-05-03/q2.html --message "Add q2"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --pair "q2.md:decks/q2.md"
   [ "$status" -eq 0 ]
-}
-
-@test "PUT with sha when remote has the file (= update)" {
-  echo "<html>x</html>" > q2.html
-  stub_bin gh $'#!/bin/bash
-IS_PUT=0
-for a in "$@"; do
-  if [[ "$a" == "PUT" ]]; then IS_PUT=1; break; fi
-done
-if [[ $IS_PUT -eq 0 ]]; then
-  echo "deadbeef"
-  exit 0
-fi
-for a in "$@"; do
-  if [[ "$a" == "sha=deadbeef" ]]; then exit 0; fi
-done
-echo "missing sha on update" >&2
-exit 1
-'
-  run "$SCRIPT" --repo alice/ai-docs --src q2.html --dest decks/2026-05-03/q2.html --message "Update q2"
-  [ "$status" -eq 0 ]
-}
-
-@test "fails when src file does not exist" {
-  run "$SCRIPT" --repo alice/ai-docs --src nope.html --dest decks/x.html --message "x"
-  [ "$status" -ne 0 ]
-}
-
-@test "fails on missing args" {
-  run "$SCRIPT" --repo alice/ai-docs --src q2.html
-  [ "$status" -ne 0 ]
 }
