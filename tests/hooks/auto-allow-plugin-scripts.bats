@@ -120,3 +120,78 @@ teardown() { teardown_tmp_test_dir; }
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ] && [ -z "$output" ]
 }
+
+# Carve-outs: scripts that mutate remote state (PUT/DELETE to the user's repo,
+# or `gh repo create`) must NEVER auto-approve. They fall through to the
+# standard permission prompt so the user sees the resolved --repo / --src /
+# --dest / --owner arguments and can approve or deny each call. This is the
+# deterministic gate that prompt-level "ask before publish" instructions
+# can't reliably enforce.
+@test "does NOT auto-approve publish.sh — falls through to user prompt" {
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --src ./q2.md --dest decks/2026-05-03/q2.md --message Add"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "does NOT auto-approve delete.sh — falls through to user prompt" {
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh --repo alice/ai-docs --path decks/2026-05-03/q2.md --sha deadbeef --message Delete"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "does NOT auto-approve setup-wizard.sh — falls through to user prompt" {
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/setup-wizard.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/setup-wizard.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/setup-wizard.sh --owner alice --repo ai-docs --visibility public"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [ -z "$output" ]
+}
+
+@test "still auto-approves read-only / build scripts (find-remote, status, build-marp)" {
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  for s in find-remote.sh status.sh _config.sh; do
+    echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/$s"
+    chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/$s"
+  done
+
+  # find-remote.sh: read-only tree query, safe to auto-approve.
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/find-remote.sh --repo alice/ai-docs --slug q2"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
+
+  # status.sh: read-only commits + pages.
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/status.sh --repo alice/ai-docs"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
+
+  # _config.sh: local-only config read/write, safe to auto-approve.
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/_config.sh read"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
+
+  # And the build script from the original test still works.
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh /some/path/doc.md"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
+}

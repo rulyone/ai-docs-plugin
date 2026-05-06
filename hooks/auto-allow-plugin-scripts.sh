@@ -19,6 +19,14 @@
 # prompts; users can still approve a one-off `script.sh 2>&1` interactively
 # without us widening the auto-approve rule.
 #
+# Carve-out for remote-mutating scripts: publish.sh, delete.sh, and
+# setup-wizard.sh fall through unconditionally. These are the scripts that
+# PUT / DELETE files to the user's GitHub repo or call `gh repo create` —
+# the resolved --repo / --src / --dest / --owner arguments matter, so the
+# user gets the standard permission prompt and approves per-call. This is
+# the deterministic gate; prompt-level "ask before publish" instructions
+# alone can't enforce it (see the Phase 4 manual-smoke debrief).
+#
 # Behavior contract (per Claude Code hooks reference):
 #   stdin: JSON tool-call envelope; we read .tool_input.command.
 #   exit 0 + canonical hookSpecificOutput JSON on stdout: auto-approve.
@@ -82,6 +90,19 @@ abs_root="${abs_root%/}"
 
 case "$first_token" in
   "$abs_root"/*)
+    # Carve-out: scripts that mutate remote state (PUT/DELETE to the user's
+    # repo, or `gh repo create`) must NEVER auto-approve. They fall through
+    # to the standard Claude Code permission prompt so the user sees the
+    # resolved --repo / --src / --dest / --owner arguments and can approve
+    # or deny each call. This is the deterministic gate that prompt-level
+    # "ask before publish" instructions can't reliably enforce: agents will
+    # skip a soft prompt under "just finish" pressure, but a hook-level
+    # fall-through is unconditional.
+    case "${first_token##*/}" in
+      publish.sh|delete.sh|setup-wizard.sh)
+        exit 0
+        ;;
+    esac
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"plugin-internal script invocation"}}\n'
     exit 0
     ;;
