@@ -145,6 +145,24 @@ teardown() { teardown_tmp_test_dir; }
   [[ "$output" == *"different folder"* ]]
 }
 
+@test "publish.sh .md-only publish: URL preview falls back to first dest" {
+  # When no --pair has a .html dest, the URL-preview "prefer .html" logic
+  # should fall back to the first dest as written. Catches a regression
+  # where someone tightens the prefer-.html branch into "require-.html"
+  # and breaks the source-only / md-only publish path.
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add --pair ./notes.md:notes/2026-05-03/notes.md"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+  [[ "$output" == *"https://alice.github.io/ai-docs/notes/2026-05-03/notes.md"* ]]
+  # The atomic-commit framing shouldn't claim "html" when there's no html.
+  [[ "$output" == *"notes/2026-05-03/notes.md"* ]]
+}
+
 @test "publish.sh multi-pair (md+html) lists both dests; URL preview prefers .html" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"

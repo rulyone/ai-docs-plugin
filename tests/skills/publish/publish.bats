@@ -109,6 +109,39 @@ exit 0
   [ "$status" -ne 0 ]
 }
 
+@test "falls back to 'main' when default_branch lookup returns empty" {
+  echo "x" > q2.md
+  # Stub: the repo lookup (default fallthrough) returns empty stdout.
+  # Script should fall back to main and complete successfully.
+  stub_bin gh '#!/bin/bash
+url="$2"
+is_post=0; is_patch=0
+for a in "$@"; do
+  [[ "$a" == "POST" ]] && is_post=1
+  [[ "$a" == "PATCH" ]] && is_patch=1
+done
+case "$url" in
+  */git/ref/heads/main)         echo "parent-commit-sha-1234"; exit 0 ;;
+  */git/commits/*)              echo "parent-tree-sha-5678"; exit 0 ;;
+  */git/commits)                echo "new-commit-sha-9999"; exit 0 ;;
+  */git/blobs)                  cat >/dev/null; echo "blob-sha-aaa"; exit 0 ;;
+  */git/trees)                  cat >/dev/null; echo "new-tree-sha-bbb"; exit 0 ;;
+  */git/refs/heads/main)
+    if [[ $is_patch -eq 1 ]]; then echo "{}"; exit 0; fi
+    ;;
+  */git/ref/heads/master|*/git/refs/heads/master)
+    echo "MUST NOT use master fallback when default_branch is empty" >&2
+    exit 1
+    ;;
+esac
+# Default repo lookup → empty default_branch (real-world flake or odd repo).
+echo ""
+exit 0
+'
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --pair "q2.md:q2.md"
+  [ "$status" -eq 0 ]
+}
+
 @test "uses the repo's default branch (not hard-coded main)" {
   echo "x" > q2.md
   # Custom stub: default_branch is master. Script should read it and use

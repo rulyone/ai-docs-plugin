@@ -222,6 +222,31 @@ declared_agent_skill_refs() {
   fi
 }
 
+@test "ai-docs-publisher prompt uses --pair syntax for publish.sh (not --src/--dest)" {
+  # Why: publish.sh was rewritten to use the Git Trees API for atomic
+  # md+html commits. The agent prompt MUST call it with --pair <src>:<dest>;
+  # the legacy --src / --dest flags would exit 2 with "unknown arg". A
+  # well-meaning revert of the prompt back to per-file invocations is the
+  # most likely class of drift here, and it would silently break every
+  # publish run. Static check catches it cheaply.
+  local agent="$REPO_ROOT/agents/ai-docs-publisher.md"
+  [ -f "$agent" ] || skip "publisher agent not present"
+
+  # Positive: the prompt must call publish.sh with --pair somewhere.
+  if ! grep -qE 'publish\.sh[^`]*--pair' "$agent"; then
+    echo "publisher prompt does not call publish.sh with --pair" >&2
+    grep -nE 'publish\.sh' "$agent" | head -3 >&2
+    return 1
+  fi
+
+  # Negative: the prompt must NOT reference --src or --dest as flags to
+  # publish.sh anywhere on a line that mentions publish.sh.
+  if grep -nE 'publish\.sh[^`]*--(src|dest)\b' "$agent"; then
+    echo "publisher prompt still uses legacy --src/--dest for publish.sh" >&2
+    return 1
+  fi
+}
+
 @test "report.html template substitutes pandoc's \$header-includes\$ variable" {
   # Why: build-pandoc.sh passes --include-in-header=<tmp> with the inlined
   # report.css. Pandoc populates the $header-includes$ template variable

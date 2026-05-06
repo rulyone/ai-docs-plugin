@@ -44,6 +44,12 @@ exit 0
 }
 
 @test "fails on bad args" {
+  # Both required args present is the success path (covered above);
+  # missing either should fail with the validation message.
   run "$SCRIPT" --owner alice
+  [ "$status" -ne 0 ]
+  run "$SCRIPT" --repo ai-docs
+  [ "$status" -ne 0 ]
+  run "$SCRIPT"
   [ "$status" -ne 0 ]
 }
