@@ -20,12 +20,15 @@
 # without us widening the auto-approve rule.
 #
 # Carve-out for remote-mutating scripts: publish.sh, delete.sh, and
-# setup-wizard.sh fall through unconditionally. These are the scripts that
-# PUT / DELETE files to the user's GitHub repo or call `gh repo create` —
-# the resolved --repo / --src / --dest / --owner arguments matter, so the
-# user gets the standard permission prompt and approves per-call. This is
-# the deterministic gate; prompt-level "ask before publish" instructions
-# alone can't enforce it (see the Phase 4 manual-smoke debrief).
+# setup-wizard.sh emit `permissionDecision: "ask"` with a rich
+# `permissionDecisionReason` that previews the proposed action (live URL
+# for publish, full path for delete, repo name + visibility for setup) AND
+# tells the user how to change the destination ("DENY and tell the agent
+# your preferred folder/name"). Claude Code surfaces the reason in the
+# permission prompt, so the user sees what's about to happen and has a
+# clear path to override the default before it's applied. This is the
+# deterministic gate; prompt-level "ask before publish" instructions alone
+# can't enforce it (see the Phase 4 manual-smoke debrief).
 #
 # Behavior contract (per Claude Code hooks reference):
 #   stdin: JSON tool-call envelope; we read .tool_input.command.
@@ -90,16 +93,59 @@ abs_root="${abs_root%/}"
 
 case "$first_token" in
   "$abs_root"/*)
-    # Carve-out: scripts that mutate remote state (PUT/DELETE to the user's
-    # repo, or `gh repo create`) must NEVER auto-approve. They fall through
-    # to the standard Claude Code permission prompt so the user sees the
-    # resolved --repo / --src / --dest / --owner arguments and can approve
-    # or deny each call. This is the deterministic gate that prompt-level
-    # "ask before publish" instructions can't reliably enforce: agents will
-    # skip a soft prompt under "just finish" pressure, but a hook-level
-    # fall-through is unconditional.
-    case "${first_token##*/}" in
+    # Carve-out: scripts that mutate remote state get an enriched "ask"
+    # decision so the user sees the resolved arguments + what they can do
+    # to change them. Other plugin-internal scripts auto-approve.
+    script_name="${first_token##*/}"
+    case "$script_name" in
       publish.sh|delete.sh|setup-wizard.sh)
+        # Parse args to build a script-specific preview. We already rejected
+        # metacharacters above, so word-splitting on spaces is safe.
+        IFS=' ' read -ra _args <<< "$command_str"
+        repo=""; dest=""; rpath=""; owner=""; vis=""
+        i=1
+        while (( i < ${#_args[@]} )); do
+          case "${_args[i]:-}" in
+            --repo)        repo="${_args[i+1]:-}";  i=$((i+2)) ;;
+            --dest)        dest="${_args[i+1]:-}";  i=$((i+2)) ;;
+            --path)        rpath="${_args[i+1]:-}"; i=$((i+2)) ;;
+            --owner)       owner="${_args[i+1]:-}"; i=$((i+2)) ;;
+            --visibility)  vis="${_args[i+1]:-}";   i=$((i+2)) ;;
+            *) i=$((i+1)) ;;
+          esac
+        done
+
+        reason=""
+        case "$script_name" in
+          publish.sh)
+            if [[ -n "$repo" && -n "$dest" ]]; then
+              owner_part="${repo%%/*}"
+              repo_part="${repo##*/}"
+              reason="About to PUBLISH to: $repo/$dest"$'\n\n'"Live URL after deploy: https://$owner_part.github.io/$repo_part/$dest"$'\n\n'"Want a different folder? DENY this prompt and tell the agent your preferred destination (e.g. \"clients/acme/\" or \"archive/\")."
+            fi
+            ;;
+          delete.sh)
+            if [[ -n "$repo" && -n "$rpath" ]]; then
+              reason="About to DELETE from: $repo/$rpath"$'\n\n'"The published URL will 404 after the next Pages build (~1–3 min). Git history preserves the file — recoverable."$'\n\n'"DENY to cancel."
+            fi
+            ;;
+          setup-wizard.sh)
+            if [[ -n "$owner" && -n "$repo" ]]; then
+              reason="About to CREATE a new ${vis:-public} repo: $owner/$repo"$'\n\n'"GitHub Pages will be enabled on it. This is a real GitHub action."$'\n\n'"Want a different name or visibility? DENY and tell the agent your preference."
+            fi
+            ;;
+        esac
+
+        if [[ -z "$reason" ]] || ! command -v jq >/dev/null 2>&1; then
+          # No reason built (couldn't parse args) or no jq for safe JSON
+          # escaping. Fall through → user gets the default permission prompt
+          # without our hint. They still see the command line.
+          exit 0
+        fi
+
+        # JSON-escape the reason via jq -Rs (raw-stdin → JSON-encoded string).
+        escaped="$(printf '%s' "$reason" | jq -Rs '.')"
+        printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":%s}}\n' "$escaped"
         exit 0
         ;;
     esac

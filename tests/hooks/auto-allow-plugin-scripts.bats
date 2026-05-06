@@ -122,12 +122,13 @@ teardown() { teardown_tmp_test_dir; }
 }
 
 # Carve-outs: scripts that mutate remote state (PUT/DELETE to the user's repo,
-# or `gh repo create`) must NEVER auto-approve. They fall through to the
-# standard permission prompt so the user sees the resolved --repo / --src /
-# --dest / --owner arguments and can approve or deny each call. This is the
-# deterministic gate that prompt-level "ask before publish" instructions
-# can't reliably enforce.
-@test "does NOT auto-approve publish.sh — falls through to user prompt" {
+# or `gh repo create`) emit `permissionDecision: "ask"` with a rich reason
+# that previews the action AND tells the user how to change the destination.
+# Claude Code surfaces the reason in the permission prompt so the user can
+# either approve the default or DENY to redirect to a different folder/name.
+# This is the deterministic gate that prompt-level "ask before publish"
+# instructions can't reliably enforce.
+@test "publish.sh emits ask + rich reason with live URL preview" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
@@ -135,10 +136,15 @@ teardown() { teardown_tmp_test_dir; }
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+  [[ "$output" == *"PUBLISH"* ]]
+  [[ "$output" == *"alice/ai-docs/decks/2026-05-03/q2.md"* ]]
+  [[ "$output" == *"https://alice.github.io/ai-docs/decks/2026-05-03/q2.md"* ]]
+  [[ "$output" == *"DENY"* ]]
+  [[ "$output" == *"different folder"* ]]
 }
 
-@test "does NOT auto-approve delete.sh — falls through to user prompt" {
+@test "delete.sh emits ask + rich reason with deletion preview" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
@@ -146,14 +152,36 @@ teardown() { teardown_tmp_test_dir; }
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+  [[ "$output" == *"DELETE"* ]]
+  [[ "$output" == *"alice/ai-docs/decks/2026-05-03/q2.md"* ]]
+  [[ "$output" == *"404"* ]]
+  [[ "$output" == *"DENY"* ]]
 }
 
-@test "does NOT auto-approve setup-wizard.sh — falls through to user prompt" {
+@test "setup-wizard.sh emits ask + rich reason with repo creation preview" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/setup-wizard.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/setup-wizard.sh"
   cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/setup-wizard.sh --owner alice --repo ai-docs --visibility public"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+  [[ "$output" == *"CREATE"* ]]
+  [[ "$output" == *"alice/ai-docs"* ]]
+  [[ "$output" == *"public"* ]]
+  [[ "$output" == *"DENY"* ]]
+}
+
+@test "publish.sh with malformed args (missing --dest) falls through silently" {
+  # If we can't parse the resolved destination, fall through rather than
+  # ship a half-built reason. The user still sees the default permission
+  # prompt with the raw command line.
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --src ./q2.md --message Add"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
