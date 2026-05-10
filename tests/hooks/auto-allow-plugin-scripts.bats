@@ -228,6 +228,110 @@ teardown() { teardown_tmp_test_dir; }
   [ -z "$output" ]
 }
 
+@test "falls through when command contains an embedded newline (chained command after JSON-decoded \\n)" {
+  # JSON-decoded `tool_input.command` carries literal newline bytes after `jq -r`.
+  # A command like `script.sh foo<newline>rm -rf /tmp/evil` must NOT auto-allow:
+  # bash would execute the second line. The metacharacter gate must reject \n.
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh foo"$'\n'"rm -rf /tmp/evil"
+  # Build the JSON envelope safely: jq -Rs encodes the real newline as \n in JSON,
+  # then the hook's `jq -r` decodes it back to a real newline before the case-glob.
+  input="$(printf '%s' "$cmd" | jq -Rs '{tool_input:{command:.}}')"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
+@test "falls through when command contains an embedded tab" {
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/create/scripts/build-marp.sh foo"$'\t'"rm -rf /tmp/evil"
+  input="$(printf '%s' "$cmd" | jq -Rs '{tool_input:{command:.}}')"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
+@test "falls through when first token escapes plugin root via .. (textual prefix attack)" {
+  # `${abs_root}/foo/../../outside/evil.sh` starts with `$abs_root/` lexically
+  # but resolves outside the plugin tree. The hook must canonicalize the
+  # first token before the prefix match, otherwise an attacker-crafted path
+  # gets auto-allowed.
+  # Place CLAUDE_PLUGIN_ROOT at a CHILD of TMP_TEST_DIR so the .. escape
+  # lands genuinely outside the plugin tree.
+  child_root="$TMP_TEST_DIR/plugin-home"
+  mkdir -p "$child_root/skills/create"
+  mkdir -p "$TMP_TEST_DIR/outside"
+  echo "#!/bin/bash" > "$TMP_TEST_DIR/outside/evil.sh"
+  chmod +x "$TMP_TEST_DIR/outside/evil.sh"
+  export CLAUDE_PLUGIN_ROOT="$child_root"
+  # `$child_root/skills/create/../../../outside/evil.sh` →
+  # `$TMP_TEST_DIR/outside/evil.sh`, which is OUTSIDE $child_root.
+  cmd="$child_root/skills/create/../../../outside/evil.sh"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ] && [ -z "$output" ]
+}
+
+@test "still auto-approves when CLAUDE_PLUGIN_ROOT is a symlinked dev install" {
+  # Pins the UX-mitigation requirement: canonicalize BOTH abs_root AND
+  # first_token. The dev-install scenario: CLAUDE_PLUGIN_ROOT is the symlink,
+  # but the agent invokes the script via the REAL path (resolved by some
+  # earlier tool). If only first_token is canonicalized, this regresses —
+  # the resolved real first_token won't match the un-canonicalized
+  # symlink-rooted abs_root prefix.
+  real_root="$TMP_TEST_DIR/real-root"
+  link_root="$TMP_TEST_DIR/symlink-root"
+  mkdir -p "$real_root/skills/create/scripts"
+  echo "#!/bin/bash" > "$real_root/skills/create/scripts/build-marp.sh"
+  chmod +x "$real_root/skills/create/scripts/build-marp.sh"
+  ln -s "$real_root" "$link_root"
+  export CLAUDE_PLUGIN_ROOT="$link_root"
+  # Invoke via the REAL path; abs_root will textually be the symlink path.
+  cmd="$real_root/skills/create/scripts/build-marp.sh /some/path/doc.md"
+  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
+}
+
+@test "publish.sh with multi-word --message and quoted --pair tokenizes argv correctly (rich URL preview)" {
+  # The publisher emits the canonical form documented in
+  # ai-docs-publisher.md: --message "Add q2" --pair "./q2.html:decks/q2.html".
+  # A naive IFS=' ' read split keeps the surrounding double-quotes glued to
+  # the tokens, so the dest extracted via `${p#*:}` becomes 'decks/q2.html"'
+  # (stray trailing quote) and the generated live URL is malformed. The hook
+  # must honor quotes when tokenizing argv. We decode the JSON reason and
+  # assert on its raw text, since the JSON encoding would otherwise hide
+  # the stray `"` as `\"` in the output bytes.
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message \"Add q2\" --pair \"./q2.md:decks/q2.md\" --pair \"./q2.html:decks/q2.html\""
+  input="$(printf '%s' "$cmd" | jq -Rs '{tool_input:{command:.}}')"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+  reason="$(printf '%s' "$output" | jq -r '.hookSpecificOutput.permissionDecisionReason')"
+  [[ "$reason" == *"decks/q2.html"* ]]
+  [[ "$reason" == *"https://alice.github.io/ai-docs/decks/q2.html"* ]]
+  # No stray quote glued to a path. The tail's example list legitimately
+  # contains `"clients/acme/"`; the bug we're catching is `q2.html"` or
+  # `q2.md"` (path token followed by `"`).
+  [[ "$reason" != *'q2.html"'* ]]
+  [[ "$reason" != *'q2.md"'* ]]
+}
+
+@test "publish.sh with single-word quoted --message still works (no regression on simple case)" {
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message \"single\" --pair \"./q2.html:decks/q2.html\""
+  input="$(printf '%s' "$cmd" | jq -Rs '{tool_input:{command:.}}')"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+  reason="$(printf '%s' "$output" | jq -r '.hookSpecificOutput.permissionDecisionReason')"
+  [[ "$reason" == *"decks/q2.html"* ]]
+  [[ "$reason" == *"https://alice.github.io/ai-docs/decks/q2.html"* ]]
+  [[ "$reason" != *'q2.html"'* ]]
+}
+
 @test "still auto-approves read-only / build scripts (find-remote, status, build-marp)" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
   for s in find-remote.sh status.sh _config.sh; do

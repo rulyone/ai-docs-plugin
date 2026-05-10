@@ -75,7 +75,7 @@ fi
 # The `$(` and `` ` `` patterns are intentionally LITERAL characters used for
 # pattern-match exclusion, NOT command substitution. Single quotes are correct.
 case "$command_str" in
-  *';'*|*'&&'*|*'||'*|*'|'*|*'&'*|*'>'*|*'<'*|*'`'*|*'$('*) exit 0 ;;
+  *';'*|*'&&'*|*'||'*|*'|'*|*'&'*|*'>'*|*'<'*|*'`'*|*'$('*|*$'\n'*|*$'\t'*) exit 0 ;;
 esac
 
 # First token = the executable path. Bash word-splitting on spaces is fine
@@ -91,17 +91,59 @@ case "$plugin_root" in
 esac
 abs_root="${abs_root%/}"
 
-case "$first_token" in
-  "$abs_root"/*)
+# Bash 3.2-compatible canonicalize: resolves `..` and symlinks. Target must
+# exist. We canonicalize BOTH abs_root AND first_token before the prefix match
+# so an attacker can't smuggle `${abs_root}/foo/../../outside/evil.sh` past a
+# textual prefix check, AND so symlinked dev installs (where CLAUDE_PLUGIN_ROOT
+# is a symlink but the script is invoked via the resolved real path, or vice
+# versa) still auto-approve correctly.
+canon() {
+  local p="$1"
+  if [[ -d "$p" ]]; then
+    (cd "$p" && pwd -P)
+  elif [[ -e "$p" ]]; then
+    local d b
+    d="$(cd "$(dirname "$p")" && pwd -P)" || return 1
+    b="$(basename "$p")"
+    printf '%s/%s\n' "$d" "$b"
+  else
+    return 1
+  fi
+}
+
+canon_root="$(canon "$abs_root" 2>/dev/null)" || exit 0
+canon_root="${canon_root%/}"
+# first_token may legitimately not exist on disk (e.g. tests stage no script);
+# fall through to a normal permission prompt rather than ship a noisy error.
+canon_token="$(canon "$first_token" 2>/dev/null)" || exit 0
+
+case "$canon_token" in
+  "$canon_root"/*)
     # Carve-out: scripts that mutate remote state get an enriched "ask"
     # decision so the user sees the resolved arguments + what they can do
     # to change them. Other plugin-internal scripts auto-approve.
     script_name="${first_token##*/}"
     case "$script_name" in
       publish.sh|delete.sh|setup-wizard.sh)
-        # Parse args to build a script-specific preview. We already rejected
-        # metacharacters above, so word-splitting on spaces is safe.
-        IFS=' ' read -ra _args <<< "$command_str"
+        # Parse args to build a script-specific preview. The publisher quotes
+        # multi-word arguments (e.g. --message "Add q2", --pair "./a:b"), so a
+        # naive IFS split keeps surrounding " glued to tokens and corrupts the
+        # extracted dest. Use eval into a sandboxed function so quotes are
+        # honored. Safe because the metacharacter filter above already
+        # rejected ;, &&, ||, |, &, >, <, `, $(, \n, \t — eval can only see
+        # word chars, spaces, dots, dashes, slashes, equals, colons, and
+        # single/double quotes.
+        # shellcheck disable=SC2329
+        # __set_argv is invoked indirectly via the `eval` below.
+        __set_argv() { _args=("$@"); }
+        # Defense in depth: re-check the filter holds before the eval. Single
+        # quotes are intentional — these are LITERAL characters used for
+        # pattern-match exclusion, NOT command substitution.
+        # shellcheck disable=SC2016
+        case "$command_str" in
+          *';'*|*'&&'*|*'||'*|*'|'*|*'&'*|*'>'*|*'<'*|*'`'*|*'$('*|*$'\n'*|*$'\t'*) exit 0 ;;
+        esac
+        eval "__set_argv $command_str" 2>/dev/null || exit 0
         repo=""; rpath=""; owner=""; vis=""
         pair_dests=""
         i=1
