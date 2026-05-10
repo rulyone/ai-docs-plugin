@@ -41,8 +41,8 @@ If no config exists yet, the agent runs the **setup wizard** sub-flow before pub
 
 1. Verifies `gh auth status` (halts with instructions if not authenticated).
 2. Asks: existing repo, or create a new one?
-3. **Create:** asks for the name (default `ai-docs`), creates the repo with `--public` (free Pages requires public), enables Pages from `main`/root, PUTs a tailored README, and persists the config.
-4. **Existing:** asks for `<owner>/<repo>`, verifies it's reachable, and persists the config.
+3. **Create:** asks for the name (default `ai-docs`), then asks visibility (public default, private requires paid plan), creates the repo with the chosen visibility, enables Pages from `main`/root, PUTs a tailored README, and persists the config (including the `visibility` field).
+4. **Existing:** asks for `<owner>/<repo>`, verifies it's reachable, detects its visibility via `gh api repos/<owner>/<repo> --jq .private`, and persists the config.
 
 After setup, the publish flow continues seamlessly.
 
@@ -93,9 +93,15 @@ The agent's final message tells you which path you're on. Use the **success-shap
 
 Wait for the user's NEXT message before doing anything else. Once they reply with new guidance ("yes, overwrite", "use a different path", "publish to alice/ai-docs instead"), dispatch a **fresh** Task to `ai-docs:ai-docs-publisher` with their guidance folded into the prompt.
 
-## Visibility note
+## Visibility
 
-Free GitHub Pages requires public repos. The setup wizard surfaces this trade-off and defaults to `--public`. Private Pages is a paid feature; if the user needs that, surface it and stop — this skill won't quietly create a private repo that fails to serve.
+The setup wizard asks the user to pick **public** (default, free) or **private** (requires a paid GitHub plan — Pro / Team / Enterprise — for Pages to serve). The chosen value is persisted in `config.json` as the `visibility` field. For existing-repo setup, the agent detects the repo's actual visibility via `gh api repos/<owner>/<repo> --jq .private` and persists that.
+
+If the user picks private on a free plan, `setup-wizard.sh` surfaces a clear failure: "private Pages requires a paid GitHub plan". The agent stops and waits for the user to either upgrade or re-run setup as public — it does NOT auto-retry.
+
+## Public-publish warning
+
+Every publish to a `public` repo triggers a mandatory blocking confirmation **before** the `publish.sh` call: the agent surfaces the live URL and the world-readable implication, and waits for `yes`. Anything other than `yes` aborts the publish. Private repos skip this prompt entirely. The behavior is unconditional — there is no per-repo or per-session opt-out, since the cost of an accidental public publish is high and irreversible relative to the friction of one extra prompt.
 
 ## Adapter
 

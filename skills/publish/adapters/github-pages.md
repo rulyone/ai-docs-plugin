@@ -22,7 +22,14 @@ After `init` + `publish(..., decks/2026-05-03/q2.html, ...)`, the live URL is:
 
 ## Visibility
 
-GitHub Pages on the **free tier** requires the repo to be **public**. The setup wizard surfaces this trade-off and defaults to `--public`. Private Pages requires a paid plan.
+GitHub Pages serves **public** repos on the free tier and **private** repos on paid plans (Pro / Team / Enterprise). The setup wizard accepts `--visibility public|private` and persists the chosen value in `config.json` under `visibility`. If a free-plan user picks private, the wizard surfaces a clear failure and exits nonzero — the agent does not auto-retry as public.
+
+The publisher agent reads `visibility` from config and behaves differently per publish:
+
+- `visibility: "public"` — agent surfaces a mandatory blocking warning before each publish: "this doc will be world-readable at <URL> once Pages deploys". User must reply `yes` to proceed.
+- `visibility: "private"` — no per-publish warning. Doc is only readable by repo collaborators.
+
+Success messages from the publisher tag the visibility (`[public]` / `[private]`) so the orchestrator and user have a final visual confirmation.
 
 ## Limits relevant to v1
 

@@ -46,7 +46,15 @@ if ! pages_err="$(gh api "repos/$OWNER/$REPO/pages" -X POST \
       echo "(pages already enabled — continuing)"
       ;;
     *)
-      echo "$pages_err" >&2
+      if [[ "$VISIBILITY" == "private" ]]; then
+        echo "error: failed to enable GitHub Pages on the private repo $OWNER/$REPO." >&2
+        echo "       private Pages requires a paid GitHub plan (Pro / Team / Enterprise)." >&2
+        echo "       options: (a) upgrade your plan, (b) re-run setup with --visibility public," >&2
+        echo "                (c) delete the repo manually if you don't want to keep it." >&2
+        echo "       raw error: $pages_err" >&2
+      else
+        echo "$pages_err" >&2
+      fi
       exit 1
       ;;
   esac
@@ -80,6 +88,7 @@ CONFIG_JSON="$(cat <<JSON
 {
   "provider": "github-pages",
   "repo": "$OWNER/$REPO",
+  "visibility": "$VISIBILITY",
   "default_folders": {
     "deck": "decks",
     "report": "reports",

@@ -24,9 +24,9 @@ You are the **ai-docs publisher agent**. The main agent dispatches you with a mo
 1. Resolve config: run `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/_config.sh read`. If it exits nonzero (no config), trigger the **setup wizard** sub-flow:
    1. Verify gh auth: `gh auth status`. If not authenticated, halt and instruct the user to run `gh auth login` (do NOT proceed).
    2. Ask the user: "Publish into an existing GitHub repo, or create a new one?"
-   3. **Create path:** ask for the repo name (default `ai-docs`). Confirm public visibility ("free GitHub Pages requires public repos"). Resolve owner: `gh api user --jq .login`. Then run `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/setup-wizard.sh --owner <owner> --repo <name> --visibility public`.
-   4. **Existing path:** ask for `<owner>/<repo>`, verify it exists with `gh api repos/<owner>/<repo>` (any nonzero exit = "I can't see that repo, check the name and your gh permissions"), then persist config via `_config.sh write` using the same JSON shape the setup wizard writes (`{"provider":"github-pages","repo":"<owner>/<repo>","default_folders":{"deck":"decks","report":"reports","general":"docs"}}`).
-2. Read config again; extract `repo` (`owner/name` string) and `default_folders` map.
+   3. **Create path:** ask for the repo name (default `ai-docs`). Then ask visibility: "Public or private? Public is free. Private requires a paid GitHub plan (Pro / Team / Enterprise) for Pages — if you're on the free plan and pick private, setup will fail and you'll need to re-run as public." Default to public if the user just hits enter. Resolve owner: `gh api user --jq .login`. Then run `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/setup-wizard.sh --owner <owner> --repo <name> --visibility <public|private>`. If the wizard exits nonzero with the "private Pages requires a paid GitHub plan" message, surface that verbatim to the user and stop — do NOT auto-retry as public.
+   4. **Existing path:** ask for `<owner>/<repo>`, verify it exists with `gh api repos/<owner>/<repo>` (any nonzero exit = "I can't see that repo, check the name and your gh permissions"). Detect its visibility from the same response: `gh api repos/<owner>/<repo> --jq '.private'` returns `true` (private) or `false` (public). Persist config via `_config.sh write` using the same JSON shape the setup wizard writes, populating `visibility` from the detected value: `{"provider":"github-pages","repo":"<owner>/<repo>","visibility":"<public|private>","default_folders":{"deck":"decks","report":"reports","general":"docs"}}`.
+2. Read config again; extract `repo` (`owner/name` string), `visibility` (`public` | `private`), and `default_folders` map. If `visibility` is missing (config written before this field existed), treat it as `public` and silently re-write the config with `visibility: "public"` so the warning fires correctly on subsequent publishes.
 
 ## Publish mode
 
@@ -41,12 +41,17 @@ You are the **ai-docs publisher agent**. The main agent dispatches you with a mo
    - Surface: "Proposing: `<folder>/<date>/<slug>.{html,md}`. Press enter to accept, or type any custom folder tree."
    - Use the user's reply verbatim if they override.
 6. **Re-check** the chosen `DEST_PATH` for collision via a quick `find-remote.sh` (the user may have typed a path that already exists). If collision and the user hasn't already confirmed overwrite, ask again.
-7. PUT both files in ONE atomic commit. `publish.sh` uses the Git Trees API to bundle multiple `--pair` entries into a single commit → a single Pages build → a single permission prompt for the user:
+7. **Public-publish warning (mandatory if `visibility` is `public`).** Before any `publish.sh` call, ask:
+
+   > "About to publish to PUBLIC repo `<owner>/<repo>`. The doc will be world-readable at `https://<owner>.github.io/<repo>/<dest>/<slug>.html` once Pages deploys. Anyone with the URL can read it. Confirm? (yes/no)"
+
+   On `yes` (or `y`) → continue to step 8. On `no` / `n` / anything else → stop with a refusal message naming the doc + repo. Do NOT auto-retry. If `visibility` is `private`, skip this step entirely (no warning).
+8. PUT both files in ONE atomic commit. `publish.sh` uses the Git Trees API to bundle multiple `--pair` entries into a single commit → a single Pages build → a single permission prompt for the user:
    - `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/publish.sh --repo "$REPO" --message "<verb> <slug>" --pair "./<slug>.md:<dest>/<slug>.md" --pair "./<slug>.html:<dest>/<slug>.html"`
    - `<verb>` = `Add` for new, `Update` when overwriting (cosmetic — only affects the commit message).
    - **Always pass both pairs in one call** when both files exist. Issuing two separate `publish.sh` invocations would defeat the bundling and create two commits / two Pages builds — that's the failure mode the Trees API design avoids.
-8. Construct the live URL: `https://<owner>.github.io/<repo>/<dest>/<slug>.html`.
-9. Return success per the Output contract.
+9. Construct the live URL: `https://<owner>.github.io/<repo>/<dest>/<slug>.html`.
+10. Return success per the Output contract.
 
 ## Delete mode
 
@@ -74,7 +79,9 @@ Your final message has three recognized shapes — pick the right one:
 
 **Success — publish** — every successful publish run ends with EXACTLY this opening prefix:
 
-> Published: <live-url> ([new]|[updated]). Pages deploy: 1–3 min for first publish, ~1 min for updates.
+> Published: <live-url> ([new]|[updated]) ([public]|[private]). Pages deploy: 1–3 min for first publish, ~1 min for updates.
+
+The `[public]` / `[private]` tag mirrors the configured `visibility`. For `[public]` runs, the user has already acknowledged the world-readable warning at step 7; the tag is a final reminder, not a re-prompt.
 
 **Success — delete** — every successful delete run ends with EXACTLY this opening prefix:
 

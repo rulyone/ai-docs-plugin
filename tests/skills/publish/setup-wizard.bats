@@ -102,3 +102,78 @@ exit 0
   [[ "$output" == *"public"* ]]
   [[ "$output" == *"private"* ]]
 }
+
+@test "persists visibility field in config (public)" {
+  stub_bin gh $'#!/bin/bash
+if [[ "$1" == "auth" && "$2" == "status" ]]; then exit 0; fi
+if [[ "$1" == "repo" && "$2" == "create" ]]; then echo "Created"; exit 0; fi
+if [[ "$1" == "api" ]]; then
+  case "$2" in
+    *pages*) echo "{}"; exit 0 ;;
+    *contents/README.md*)
+      for a in "$@"; do
+        if [[ "$a" == "--jq" ]]; then echo ""; exit 0; fi
+      done
+      echo "{}"; exit 0
+      ;;
+  esac
+fi
+exit 0
+'
+  run "$SCRIPT" --owner alice --repo ai-docs --visibility public
+  [ "$status" -eq 0 ]
+  grep -q '"visibility": "public"' "$HOME/.config/ai-docs/config.json"
+}
+
+@test "persists visibility field in config (private)" {
+  stub_bin gh $'#!/bin/bash
+if [[ "$1" == "auth" && "$2" == "status" ]]; then exit 0; fi
+if [[ "$1" == "repo" && "$2" == "create" ]]; then echo "Created"; exit 0; fi
+if [[ "$1" == "api" ]]; then
+  case "$2" in
+    *pages*) echo "{}"; exit 0 ;;
+    *contents/README.md*)
+      for a in "$@"; do
+        if [[ "$a" == "--jq" ]]; then echo ""; exit 0; fi
+      done
+      echo "{}"; exit 0
+      ;;
+  esac
+fi
+exit 0
+'
+  run "$SCRIPT" --owner alice --repo ai-docs --visibility private
+  [ "$status" -eq 0 ]
+  grep -q '"visibility": "private"' "$HOME/.config/ai-docs/config.json"
+}
+
+@test "private + Pages-enable failure surfaces paid-plan message" {
+  # Simulate gh api Pages POST returning a non-409 failure (typical free-plan-private case).
+  stub_bin gh $'#!/bin/bash
+if [[ "$1" == "auth" && "$2" == "status" ]]; then exit 0; fi
+if [[ "$1" == "repo" && "$2" == "create" ]]; then echo "Created"; exit 0; fi
+if [[ "$1" == "api" ]]; then
+  case "$2" in
+    *pages*)
+      for ((i=1; i<=$#; i++)); do
+        if [[ "${!i}" == "-X" ]]; then
+          j=$((i+1))
+          if [[ "${!j}" == "POST" ]]; then
+            echo "HTTP 422: Upgrade your plan to enable Pages on this private repository" >&2
+            exit 1
+          fi
+        fi
+      done
+      echo "{}"; exit 0
+      ;;
+  esac
+fi
+exit 0
+'
+  run "$SCRIPT" --owner alice --repo ai-docs --visibility private
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"paid GitHub plan"* ]]
+  [[ "$output" == *"Pro"* ]]
+  # Config should NOT be persisted on failure.
+  ! test -f "$HOME/.config/ai-docs/config.json"
+}
