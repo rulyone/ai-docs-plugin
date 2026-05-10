@@ -423,7 +423,7 @@ sequenceDiagram
     User->>Main: accept (or custom path)
     Main->>Publisher: confirmed path
     Publisher->>GitHub: gh api PUT contents/...q2.md (no SHA = create)<br/>gh api PUT contents/...q2.html (no SHA = create)
-    Publisher-->>Main: "Published: rulyone.github.io/ai-docs/decks/2026-05-03/q2.html"
+    Publisher-->>Main: "Published: alice.github.io/ai-docs/decks/2026-05-03/q2.html"
     Main-->>User: "Published. First Pages deploy 1-3 min."
 ```
 
@@ -516,7 +516,7 @@ sequenceDiagram
     User->>Main: yes
     Main->>Publisher: confirmed (update mode)
     Publisher->>GitHub: gh api PUT contents/...q2.md -f sha=<sha> (= update)<br/>gh api PUT contents/...q2.html -f sha=<sha> (= update)
-    Publisher-->>Main: "Updated: rulyone.github.io/ai-docs/decks/2026-05-03/q2.html"
+    Publisher-->>Main: "Updated: alice.github.io/ai-docs/decks/2026-05-03/q2.html"
     Main-->>User: "Updated. Pages redeploys in ~1 min. URL unchanged."
 ```
 

@@ -122,7 +122,7 @@ teardown() { teardown_tmp_test_dir; }
 }
 
 @test "is_error=true + direct gh + empty output → still emits (no English keyword needed)" {
-  input='{"tool_name":"Bash","tool_input":{"command":"gh repo view rulyone/x"},"tool_response":{"output":"","is_error":true}}'
+  input='{"tool_name":"Bash","tool_input":{"command":"gh repo view alice/x"},"tool_response":{"output":"","is_error":true}}'
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
   [[ "$output" == *"gh"* ]]
