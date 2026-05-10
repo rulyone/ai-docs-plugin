@@ -50,6 +50,33 @@ for src in "${SRCS[@]}"; do
   [[ -f "$src" ]] || { echo "src not found: $src" >&2; exit 1; }
 done
 
+# Reject absolute and traversal dest paths. Tree paths must be relative to
+# the repo root; `..` segments and leading `/` would write outside the
+# intended folder structure (or get rejected later with a confusing error).
+for dest in "${DESTS[@]}"; do
+  case "$dest" in
+    /*|../*|*/../*|*/..)
+      echo "invalid dest path (no absolute or .. segments): $dest" >&2
+      exit 2
+      ;;
+  esac
+done
+
+# Reject duplicate dest paths client-side. The Trees API accepts duplicate
+# entries silently (last-wins) which can produce surprising commits.
+i=0; n=${#DESTS[@]}
+while (( i < n )); do
+  j=$((i+1))
+  while (( j < n )); do
+    if [[ "${DESTS[i]}" == "${DESTS[j]}" ]]; then
+      echo "duplicate --pair dest: ${DESTS[i]}" >&2
+      exit 2
+    fi
+    j=$((j+1))
+  done
+  i=$((i+1))
+done
+
 command -v jq >/dev/null 2>&1 || { echo "jq is required for atomic publish" >&2; exit 1; }
 
 # base64 without line wrapping (BSD vs GNU).
@@ -64,8 +91,13 @@ b64_encode_file() {
 DEFAULT_BRANCH="$(gh api "repos/$REPO" --jq '.default_branch')"
 [[ -n "$DEFAULT_BRANCH" ]] || DEFAULT_BRANCH="main"
 
-# 2. Parent commit SHA.
-PARENT_SHA="$(gh api "repos/$REPO/git/ref/heads/$DEFAULT_BRANCH" --jq '.object.sha')"
+# 2. Parent commit SHA. A 404 here typically means the branch doesn't exist
+# yet (empty repo, no initial commit). Surface a clear, actionable message
+# instead of bare gh output.
+if ! PARENT_SHA="$(gh api "repos/$REPO/git/ref/heads/$DEFAULT_BRANCH" --jq '.object.sha' 2>/dev/null)" || [[ -z "$PARENT_SHA" ]]; then
+  echo "error: $REPO has no commits on $DEFAULT_BRANCH (repo appears empty). Push an initial commit (e.g., a README) before publishing." >&2
+  exit 1
+fi
 
 # 3. Parent tree SHA.
 PARENT_TREE_SHA="$(gh api "repos/$REPO/git/commits/$PARENT_SHA" --jq '.tree.sha')"
@@ -94,12 +126,29 @@ TREE_BODY="$(jq -n --arg base "$PARENT_TREE_SHA" --argjson items "$TREE_ITEMS_JS
 NEW_TREE_SHA="$(printf '%s' "$TREE_BODY" | gh api "repos/$REPO/git/trees" -X POST --input - --jq '.sha')"
 [[ -n "$NEW_TREE_SHA" ]] || { echo "tree create failed" >&2; exit 1; }
 
-# 6. Create new commit pointed at the new tree, parented on the old commit.
-COMMIT_BODY="$(jq -n --arg msg "$MSG" --arg tree "$NEW_TREE_SHA" --arg parent "$PARENT_SHA" \
-  '{message:$msg, tree:$tree, parents:[$parent]}')"
-NEW_COMMIT_SHA="$(printf '%s' "$COMMIT_BODY" | gh api "repos/$REPO/git/commits" -X POST --input - --jq '.sha')"
-[[ -n "$NEW_COMMIT_SHA" ]] || { echo "commit create failed" >&2; exit 1; }
+# Build the new commit + fast-forward the ref. Returns 0 on success, nonzero
+# on PATCH failure so the caller can retry once on a ref-moved race.
+commit_and_push() {
+  COMMIT_BODY="$(jq -n --arg msg "$MSG" --arg tree "$NEW_TREE_SHA" --arg parent "$PARENT_SHA" \
+    '{message:$msg, tree:$tree, parents:[$parent]}')"
+  NEW_COMMIT_SHA="$(printf '%s' "$COMMIT_BODY" | gh api "repos/$REPO/git/commits" -X POST --input - --jq '.sha')"
+  [[ -n "$NEW_COMMIT_SHA" ]] || { echo "commit create failed" >&2; return 1; }
 
-# 7. Fast-forward the branch ref.
-REF_BODY="$(jq -n --arg sha "$NEW_COMMIT_SHA" '{sha:$sha}')"
-printf '%s' "$REF_BODY" | gh api "repos/$REPO/git/refs/heads/$DEFAULT_BRANCH" -X PATCH --input - >/dev/null
+  REF_BODY="$(jq -n --arg sha "$NEW_COMMIT_SHA" '{sha:$sha}')"
+  printf '%s' "$REF_BODY" | gh api "repos/$REPO/git/refs/heads/$DEFAULT_BRANCH" -X PATCH --input - >/dev/null
+}
+
+# 6+7. Create the commit and fast-forward the ref. Retry once if the PATCH
+# fails — typical cause is another push between our GET (step 2) and PATCH
+# (step 7), which leaves the ref non-fast-forward. We re-read the parent
+# state, rebuild the tree on the new base (blobs are still valid), and try
+# again. One retry only.
+if ! commit_and_push; then
+  PARENT_SHA="$(gh api "repos/$REPO/git/ref/heads/$DEFAULT_BRANCH" --jq '.object.sha')"
+  PARENT_TREE_SHA="$(gh api "repos/$REPO/git/commits/$PARENT_SHA" --jq '.tree.sha')"
+  TREE_BODY="$(jq -n --arg base "$PARENT_TREE_SHA" --argjson items "$TREE_ITEMS_JSON" \
+    '{base_tree:$base, tree:$items}')"
+  NEW_TREE_SHA="$(printf '%s' "$TREE_BODY" | gh api "repos/$REPO/git/trees" -X POST --input - --jq '.sha')"
+  [[ -n "$NEW_TREE_SHA" ]] || { echo "tree create failed (retry)" >&2; exit 1; }
+  commit_and_push
+fi

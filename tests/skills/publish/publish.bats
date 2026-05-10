@@ -93,6 +93,50 @@ exit 0
   grep -qE '"base_tree":[[:space:]]*"parent-tree-sha-5678"' "$capture.tree"
 }
 
+@test "single .md-only pair drives the full Trees API flow" {
+  echo "# Q2" > q2.md
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  : > "$capture"
+  stub_gh_trees_flow "$capture"
+  run "$SCRIPT" --repo alice/ai-docs --message "Add q2 md" --pair "q2.md:decks/q2.md"
+  [ "$status" -eq 0 ]
+  [ -s "$capture" ]
+  [ "$(grep -c -- '---blob-sep---' "$capture")" -eq 1 ]
+  test -f "$capture.tree"
+  grep -qE '"path":[[:space:]]*"decks/q2\.md"' "$capture.tree"
+}
+
+@test "three-pair publish bundles all entries into ONE tree" {
+  echo "a" > a.md
+  echo "b" > b.md
+  echo "c" > c.md
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  : > "$capture"
+  stub_gh_trees_flow "$capture"
+  run "$SCRIPT" --repo alice/ai-docs --message "Add abc" \
+    --pair "a.md:decks/a.md" \
+    --pair "b.md:decks/b.md" \
+    --pair "c.md:decks/c.md"
+  [ "$status" -eq 0 ]
+  [ "$(grep -c -- '---blob-sep---' "$capture")" -eq 3 ]
+  test -f "$capture.tree"
+  grep -qE '"path":[[:space:]]*"decks/a\.md"' "$capture.tree"
+  grep -qE '"path":[[:space:]]*"decks/b\.md"' "$capture.tree"
+  grep -qE '"path":[[:space:]]*"decks/c\.md"' "$capture.tree"
+}
+
+@test "binary --pair file is sent as base64-encoded blob" {
+  printf '\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR' > q2.png
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  : > "$capture"
+  stub_gh_trees_flow "$capture"
+  run "$SCRIPT" --repo alice/ai-docs --message "Add png" --pair "q2.png:img/q2.png"
+  [ "$status" -eq 0 ]
+  [ -s "$capture" ]
+  # jq -n pretty-prints with whitespace between key/value — match either form.
+  grep -qE '"encoding":[[:space:]]*"base64"' "$capture"
+}
+
 @test "fails when a src file does not exist" {
   capture="$TMP_TEST_DIR/blob-bodies.txt"
   stub_gh_trees_flow "$capture"
@@ -140,6 +184,94 @@ exit 0
 '
   run "$SCRIPT" --repo alice/ai-docs --message "x" --pair "q2.md:q2.md"
   [ "$status" -eq 0 ]
+}
+
+@test "rejects dest with .. segments" {
+  echo "x" > q2.html
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  : > "$capture"
+  stub_gh_trees_flow "$capture"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --pair "q2.html:../../evil.html"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"invalid dest path"* ]]
+}
+
+@test "rejects absolute dest" {
+  echo "x" > q2.html
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  : > "$capture"
+  stub_gh_trees_flow "$capture"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --pair "q2.html:/absolute.html"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"invalid dest path"* ]]
+}
+
+@test "emits clear error when repo has no commits (empty)" {
+  echo "x" > q2.md
+  stub_bin gh '#!/bin/bash
+url="$2"
+case "$url" in
+  */git/ref/heads/*) echo "404 Not Found" >&2; exit 1 ;;
+esac
+echo "main"
+exit 0
+'
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --pair "q2.md:decks/q2.md"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no commits"* || "$output" == *empty* || "$output" == *"initial commit"* ]]
+}
+
+@test "fails on duplicate --pair dest paths" {
+  echo "a" > a.md
+  echo "b" > b.md
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  : > "$capture"
+  stub_gh_trees_flow "$capture"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" \
+    --pair "a.md:decks/dup.md" \
+    --pair "b.md:decks/dup.md"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *duplicate* ]]
+}
+
+@test "retries PATCH ref once when first attempt fails (race recovery)" {
+  echo "x" > q2.md
+  capture="$TMP_TEST_DIR/blob-bodies.txt"
+  : > "$capture"
+  patch_counter="$TMP_TEST_DIR/patch-counter"
+  echo 0 > "$patch_counter"
+  stub_bin gh "#!/bin/bash
+url=\"\$2\"
+is_post=0; is_patch=0
+for a in \"\$@\"; do
+  [[ \"\$a\" == \"POST\" ]] && is_post=1
+  [[ \"\$a\" == \"PATCH\" ]] && is_patch=1
+done
+case \"\$url\" in
+  */git/ref/heads/*) echo 'parent-commit-sha-1234'; exit 0 ;;
+  */git/commits/*)  echo 'parent-tree-sha-5678'; exit 0 ;;
+  */git/commits)    echo 'new-commit-sha-9999'; exit 0 ;;
+  */git/blobs)      cat >/dev/null; echo 'blob-sha-aaa'; exit 0 ;;
+  */git/trees)      cat >/dev/null; echo 'new-tree-sha-bbb'; exit 0 ;;
+  */git/refs/heads/*)
+    if [[ \$is_patch -eq 1 ]]; then
+      n=\$(cat '$patch_counter')
+      n=\$((n+1))
+      echo \$n > '$patch_counter'
+      if [[ \$n -eq 1 ]]; then
+        echo 'race: ref moved' >&2
+        exit 1
+      fi
+      echo '{}'; exit 0
+    fi
+    ;;
+esac
+echo 'main'
+exit 0
+"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --pair "q2.md:decks/q2.md"
+  [ "$status" -eq 0 ]
+  [ "$(cat "$patch_counter")" -eq 2 ]
 }
 
 @test "uses the repo's default branch (not hard-coded main)" {
