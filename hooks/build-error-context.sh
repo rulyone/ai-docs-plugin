@@ -15,8 +15,17 @@
 #   exit 0 + empty stdout: no pattern matched — nothing to add.
 #   exit 1: surfaced as a "non-blocking hook error" in the UI. Avoided.
 #
-# Scope is intentionally narrow: only fires on Bash failures matching one of
-# four well-known prerequisites. Any other failure falls through silently.
+# Matching strategy: OUTPUT-driven, not command-driven. The plugin's scripts
+# (find-remote.sh, publish.sh, delete.sh, build-marp.sh, build-pandoc.sh) wrap
+# gh/marp/pandoc internally, so the agent-visible command is always the script
+# path — `gh`, `marp`, `pandoc` never appear as tokens in `tool_input.command`
+# under the realistic plugin failure mode. We key on highly-specific failure
+# strings in `tool_response.output` instead. The patterns are colon-bounded
+# (`marp:`, `gh:`, `pandoc:`) to act as a word boundary against substring
+# false-positives — `bash: marpish: command not found` does NOT contain
+# `marp:` and so does not fire the marp hint. The gh-auth case keys on the
+# CLI's own welcome banner ("To get started with GitHub CLI") which is
+# specific enough that it cannot occur outside an actual gh-auth failure.
 #
 # Requires `jq` for safe JSON parsing. If jq is missing the hook exits silent
 # rather than risk mis-extracting fields with sed — losing a hint is harmless;
@@ -36,9 +45,7 @@ tool="$(printf '%s' "$input" | jq -r '.tool_name // empty' 2>/dev/null)"
 
 cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
 out="$(printf '%s' "$input" | jq -r '.tool_response.output // empty' 2>/dev/null)"
-
-# No command or no output → nothing to diagnose.
-[[ -n "$cmd" && -n "$out" ]] || exit 0
+[[ -n "$out" ]] || exit 0
 
 emit() {
   local ctx="$1"
@@ -50,52 +57,40 @@ emit() {
   }'
 }
 
-# Word-boundary match on the command's leading token using space-boundary regex
-# (bash 3.2 lacks \b). `(^| )foo( |$)` matches foo as its own whitespace-delimited
-# token, so `marp deck.md` matches but `echo marpish` does not.
-matches_marp_invocation() {
-  [[ "$cmd" =~ (^|[[:space:]])marp([[:space:]]|$) ]] || \
-  [[ "$cmd" == *"marp-team/marp-cli"* ]]
-}
-
-matches_pandoc_invocation() {
-  [[ "$cmd" =~ (^|[[:space:]])pandoc([[:space:]]|$) ]]
-}
-
-matches_gh_invocation() {
-  [[ "$cmd" =~ (^|[[:space:]])gh([[:space:]]|$) ]]
-}
-
-# marp missing or npx-fetch failed
-if matches_marp_invocation && \
-   { [[ "$out" == *"command not found"* ]] || [[ "$out" == *"ENOENT"* ]]; }; then
-  emit "marp-cli not installed. Install: \`npm i -g @marp-team/marp-cli@latest\` (requires Node 18+). Or run via npx: \`npx --yes @marp-team/marp-cli@latest <input.md> -o <output.html>\`."
-  exit 0
-fi
-
-# pandoc missing
-if matches_pandoc_invocation && \
-   { [[ "$out" == *"command not found"* ]] || [[ "$out" == *"pandoc: not found"* ]]; }; then
-  emit "pandoc not installed. Install: \`brew install pandoc\` (macOS) or \`apt-get install pandoc\` (Debian/Ubuntu)."
-  exit 0
-fi
-
-# gh missing
-if matches_gh_invocation && [[ "$out" == *"command not found"* ]]; then
-  emit "gh CLI not installed. Install: \`brew install gh\` (macOS) or see https://cli.github.com/manual/installation."
-  exit 0
-fi
-
-# gh installed but not authenticated. The CLI's auth-error wording varies
-# ("not authenticated", "To get started", an explicit "gh auth login" hint),
-# so we match any of them.
-if matches_gh_invocation && \
-   { [[ "$out" == *"not authenticated"* ]] || \
-     [[ "$out" == *"To get started"* ]] || \
-     [[ "$out" == *"gh auth login"* ]]; }; then
+# gh: not authenticated — ordered before "command not found" because the auth
+# error carries gh's CLI welcome banner, not a shell-not-found message.
+if [[ "$out" == *"To get started with GitHub CLI"* ]] || \
+   [[ "$out" == *"gh: not authenticated"* ]]; then
   emit "gh CLI is not authenticated. Run: \`gh auth login\`. Then retry."
   exit 0
 fi
 
-# No pattern matched.
+# gh: missing
+if [[ "$out" == *"gh: command not found"* ]]; then
+  emit "gh CLI not installed. Install: \`brew install gh\` (macOS) or see https://cli.github.com/manual/installation."
+  exit 0
+fi
+
+# marp: missing (colon-bounded so `marpish` does not match)
+if [[ "$out" == *"marp: command not found"* ]]; then
+  emit "marp-cli not installed. Install: \`npm i -g @marp-team/marp-cli@latest\` (requires Node 18+). Or run via npx: \`npx --yes @marp-team/marp-cli@latest <input.md> -o <output.html>\`."
+  exit 0
+fi
+
+# pandoc: missing (two phrasings — bash and dash differ)
+if [[ "$out" == *"pandoc: command not found"* ]] || \
+   [[ "$out" == *"pandoc: not found"* ]]; then
+  emit "pandoc not installed. Install: \`brew install pandoc\` (macOS) or \`apt-get install pandoc\` (Debian/Ubuntu)."
+  exit 0
+fi
+
+# npx-wrapped marp failure: `npx --yes @marp-team/marp-cli ...` can fail with
+# npm registry / cache errors that don't include the literal "marp:" boundary
+# in the output. The command line is the only signal in that case.
+if [[ "$cmd" == *"marp-team/marp-cli"* ]] && \
+   { [[ "$out" == *"ENOENT"* ]] || [[ "$out" == *"command not found"* ]]; }; then
+  emit "marp-cli not installed. Install: \`npm i -g @marp-team/marp-cli@latest\` (requires Node 18+). Or run via npx: \`npx --yes @marp-team/marp-cli@latest <input.md> -o <output.html>\`."
+  exit 0
+fi
+
 exit 0

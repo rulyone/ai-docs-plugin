@@ -81,3 +81,35 @@ teardown() { teardown_tmp_test_dir; }
   [ "$status" -eq 0 ]
   [ -z "$output" ]
 }
+
+@test "plugin script wrapping gh: gh-auth-fail stderr → emits gh auth hint" {
+  # Realistic shape: the agent-visible command is the script path; gh's stderr
+  # is captured into tool_response.output. Hook must fire on the output pattern,
+  # NOT on a gh token in the command.
+  input='{"tool_name":"Bash","tool_input":{"command":"/path/to/find-remote.sh --repo x/y --slug z"},"tool_response":{"output":"error: To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable.\n"}}'
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"gh auth login"* ]]
+}
+
+@test "plugin script wrapping gh: gh-missing stderr → emits install hint" {
+  input='{"tool_name":"Bash","tool_input":{"command":"/path/to/publish.sh --repo x/y --pair a:b"},"tool_response":{"output":"bash: gh: command not found\n"}}'
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"brew install gh"* ]]
+}
+
+@test "plugin script wrapping marp: marp-missing stderr → emits install hint" {
+  input='{"tool_name":"Bash","tool_input":{"command":"/path/to/build-marp.sh deck.md"},"tool_response":{"output":"bash: marp: command not found\n"}}'
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"npm i -g @marp-team/marp-cli"* ]]
+}
+
+@test "pandoc 'not found' (without 'command') → emits brew install hint" {
+  input='{"tool_name":"Bash","tool_input":{"command":"pandoc x.md"},"tool_response":{"output":"sh: 1: pandoc: not found"}}'
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"pandoc"* ]]
+  [[ "$output" == *"brew install"* ]]
+}
