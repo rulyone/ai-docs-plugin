@@ -19,5 +19,18 @@ done
 
 # Single recursive tree fetch. Matches `<slug>.` (e.g. q2.html, q2.md) and `<slug>-`
 # (e.g. q2-followup.md) so callers can find both the canonical pair and any siblings.
-gh api "repos/$REPO/git/trees/HEAD?recursive=1" --jq \
-  ".tree[] | select(.type == \"blob\") | select((.path | split(\"/\") | last | startswith(\"${SLUG}.\")) or (.path | split(\"/\") | last | startswith(\"${SLUG}-\"))) | [.path, .sha] | @tsv"
+# Pass slug via `jq --arg` (not string interpolation) so slugs containing `"` or
+# `\` don't break the jq filter. `gh api ... --jq` doesn't support --arg, so we
+# pipe through jq locally instead. set -o pipefail (top of script) preserves
+# gh's exit status across the pipe.
+gh api "repos/$REPO/git/trees/HEAD?recursive=1" \
+  | jq -r --arg slug "$SLUG" '
+      .tree[]
+      | select(.type == "blob")
+      | select(
+          (.path | split("/") | last | startswith($slug + "."))
+          or (.path | split("/") | last | startswith($slug + "-"))
+        )
+      | [.path, .sha]
+      | @tsv
+    '
