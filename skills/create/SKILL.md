@@ -46,15 +46,16 @@ Every document this skill produces serves **two audiences equally well**:
 
 The conventions that make HTML AI-friendly (semantic tags, structured content, no JS-rendered DOM, sane heading outlines) also make it good HTML. There's no tradeoff — they're the same set of choices.
 
-## Static-hosting constraints
+## Static-output constraints
 
-This plugin targets GitHub Pages or equivalent static hosting:
+The doc is plain HTML + markdown — no runtime, no server:
 
 - **No server code**, no API endpoints. Everything is pre-rendered.
-- **No secrets** — anything in the doc is public.
-- **No databases** — data must be inlined or fetched from a public URL at view time.
+- **No databases** — data must be inlined or fetched from a URL reachable at view time.
 
 If the user's request needs server-side logic, surface that constraint and offer to either (a) render a snapshot of the data as a static doc, or (b) suggest a different tool.
+
+**Hosting-neutral:** `create` doesn't publish. Visibility (public Pages vs. private/paid Pages, or no publishing at all) is the `publish` skill's concern. If the user mentions sensitive content, ask whether they intend to publish publicly before drafting — don't refuse outright.
 
 ## Output convention
 
@@ -95,5 +96,4 @@ Wait for the user's NEXT message before doing anything else. Once they reply wit
 
 - Never write `.md` or `.html` files directly from the main agent — dispatch the builder.
 - Never run `npx`, `pandoc`, or `marp-cli` directly from the main agent.
-- Never ship JavaScript that fetches data at view time (violates the static-hosting principle).
-- Never include secrets, API keys, or unpublished data in any document.
+- Never ship JavaScript that fetches data at view time (violates the static-output principle).
