@@ -2,6 +2,26 @@
 
 All notable changes to this plugin will be documented in this file.
 
+## [Unreleased]
+
+### Changed — publish
+
+- **Private GitHub Pages now supported.** The setup wizard prompts public (default) or private during create-path setup; the agent detects visibility for existing-repo paths via `gh api repos/X --jq .private`. Chosen value persists into `config.json` under a new `visibility` field. Configs predating this field are treated as `public` and silently rewritten on first read.
+- **Friendly fail message** when a free-plan user picks private: `setup-wizard.sh` catches the Pages-enable failure and surfaces the paid-plan requirement (Pro / Team / Enterprise) plus the three recovery options (upgrade, re-run public, delete repo manually), instead of dumping the raw `gh api` error. Wizard exits nonzero; agent surfaces verbatim and stops — no auto-retry as public.
+- **Mandatory public-publish warning.** Every publish to a `visibility: "public"` repo now requires an explicit `yes` confirmation immediately before the `publish.sh` call. Private repos skip the prompt entirely. The success-line contract gains a visibility tag as a final visual reminder: `Published: <url> ([new]|[updated]) ([public]|[private]). ...`.
+
+### Changed — create
+
+- The `create` skill is now **hosting-neutral**: dropped the static-hosting-only "no secrets" rule (redundant with the static-output section + over-restrictive for users who keep docs in private repos or never publish at all). Visibility concerns now route to the `publish` skill; when the user mentions sensitive content during drafting, the agent asks about publishing intent rather than refusing outright. The section formerly titled "Static-hosting constraints" is now "Static-output constraints" (covers runtime / server limits, which hold regardless of visibility).
+
+### Added — testing
+
+- 3 new bats cases in `tests/skills/publish/setup-wizard.bats`:
+  - persists `visibility: "public"` in config
+  - persists `visibility: "private"` in config
+  - private + Pages-enable failure surfaces paid-plan message and does NOT persist config on failure
+- Full bats run: 150/150 pass.
+
 ## [0.1.0] — 2026-05-10
 
 Initial release. v0.1.0 ships four user-facing skills, one vendored skill, three subagents, four hooks, and a hermetic test suite covering every shell script + structural integrity drift checks.
