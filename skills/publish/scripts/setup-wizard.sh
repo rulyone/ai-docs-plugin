@@ -21,6 +21,11 @@ done
 
 [[ -n "$OWNER" && -n "$REPO" ]] || { echo "--owner and --repo required" >&2; exit 2; }
 
+case "$VISIBILITY" in
+  public|private) ;;
+  *) echo "--visibility must be 'public' or 'private' (got: $VISIBILITY)" >&2; exit 2 ;;
+esac
+
 # 1. Verify gh is authenticated.
 if ! gh auth status >/dev/null 2>&1; then
   echo "error: gh CLI is not authenticated. Run: gh auth login" >&2
@@ -31,11 +36,21 @@ fi
 echo "Creating $OWNER/$REPO ($VISIBILITY)..."
 gh repo create "$OWNER/$REPO" "--$VISIBILITY" --add-readme >/dev/null
 
-# 3. Enable Pages from main branch root.
+# 3. Enable Pages from main branch root. Tolerate 409 (already enabled).
 echo "Enabling GitHub Pages..."
-gh api "repos/$OWNER/$REPO/pages" -X POST \
-  -f "source[branch]=main" \
-  -f "source[path]=/" >/dev/null
+if ! pages_err="$(gh api "repos/$OWNER/$REPO/pages" -X POST \
+    -f "source[branch]=main" \
+    -f "source[path]=/" 2>&1 >/dev/null)"; then
+  case "$pages_err" in
+    *409*|*"already exists"*|*"already configured"*)
+      echo "(pages already enabled — continuing)"
+      ;;
+    *)
+      echo "$pages_err" >&2
+      exit 1
+      ;;
+  esac
+fi
 
 # 4. PUT a tailored README (overwrites the auto-generated one).
 TPL="$SCRIPT_DIR/../templates/repo-init/README.md"

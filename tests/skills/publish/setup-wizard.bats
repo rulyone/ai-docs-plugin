@@ -53,3 +53,52 @@ exit 0
   run "$SCRIPT"
   [ "$status" -ne 0 ]
 }
+
+@test "tolerates Pages 409 (already enabled, continuing)" {
+  # Simulate the Pages POST returning 409 because Pages was set up out-of-band.
+  # The wizard should treat this as idempotent: log a note and continue, not abort.
+  stub_bin gh $'#!/bin/bash
+if [[ "$1" == "auth" && "$2" == "status" ]]; then exit 0; fi
+if [[ "$1" == "repo" && "$2" == "create" ]]; then echo "Created"; exit 0; fi
+if [[ "$1" == "api" ]]; then
+  case "$2" in
+    *pages*)
+      # Find the method (-X POST) so only POST returns 409.
+      for ((i=1; i<=$#; i++)); do
+        if [[ "${!i}" == "-X" ]]; then
+          j=$((i+1))
+          if [[ "${!j}" == "POST" ]]; then
+            echo "HTTP 409: Pages source is already configured" >&2
+            exit 1
+          fi
+        fi
+      done
+      echo "{}"; exit 0
+      ;;
+    *contents/README.md*)
+      for a in "$@"; do
+        if [[ "$a" == "--jq" ]]; then echo ""; exit 0; fi
+      done
+      echo "{}"; exit 0
+      ;;
+  esac
+fi
+exit 0
+'
+  run "$SCRIPT" --owner alice --repo ai-docs --visibility public
+  [ "$status" -eq 0 ]
+  test -f "$HOME/.config/ai-docs/config.json"
+  grep -q '"repo": "alice/ai-docs"' "$HOME/.config/ai-docs/config.json"
+  [[ "$output" == *"already enabled"* || "$output" == *"already configured"* ]]
+}
+
+@test "fails fast on invalid --visibility value" {
+  # Avoid relying on gh: validation must happen before any gh call.
+  # If validation works, no gh stub is needed; if it doesn't, the missing gh
+  # would still fail but with a different signature — assert on the message.
+  stub_bin gh $'#!/bin/bash\nexit 0\n'
+  run "$SCRIPT" --owner alice --repo ai-docs --visibility internal
+  [ "$status" -eq 2 ]
+  [[ "$output" == *"public"* ]]
+  [[ "$output" == *"private"* ]]
+}
