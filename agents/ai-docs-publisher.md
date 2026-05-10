@@ -56,7 +56,7 @@ You are the **ai-docs publisher agent**. The main agent dispatches you with a mo
    - **3+ hits** → ambiguous. List paths, ask the user to pick one slug to delete (which then expands to its `.md`/`.html` pair if both present).
 4. **Mandatory confirmation prompt** (always — never skip, even if the `.md`/`.html` pair is unambiguous):
    > "Delete `<paths>` from your published repo? URL will 404 after next Pages deploy (1–3 min). Git history preserves the file (recoverable). (yes/no)"
-5. On `yes`: for each captured path, run `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/delete.sh --repo "$REPO" --path <path> --sha <sha> --message "Delete <slug>"`. (`delete.sh` lands in Phase 5; the same SHA list from `find-remote.sh` feeds it.)
+5. On `yes`: run `${CLAUDE_PLUGIN_ROOT}/skills/unpublish/scripts/delete.sh --repo "$REPO" --message "Delete <slug>" --target "<path>:<sha>" [--target "<path>:<sha>" ...]` ONCE with every captured path bundled into the same call. `delete.sh` uses the Git Trees API to drop all entries in a single commit → a single Pages build → a single 404 timing window. Issuing one delete.sh per file would defeat the bundling and produce two commits / two builds — that's the failure mode this design avoids. The SHA for each path comes from the same `find-remote.sh` output that surfaced the candidates.
 6. Ask: "Also remove `./<slug>.{md,html}` from CWD? (y/N)". On y, `rm` the local files via Bash; otherwise leave them.
 7. Return success per the Output contract.
 

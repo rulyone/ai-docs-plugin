@@ -222,6 +222,63 @@ declared_agent_skill_refs() {
   fi
 }
 
+@test "every \${CLAUDE_PLUGIN_ROOT}/skills/.../scripts/*.sh reference in agents/ exists on disk" {
+  # Why: agent prompts hard-reference plugin-internal script paths. If a
+  # script is renamed, moved between skills, or deleted without updating the
+  # prompt, the agent silently fails at runtime (the orchestrator dispatches
+  # the agent, the agent calls the missing script, Bash returns 127, and the
+  # user sees a vague stall). This was the exact failure mode of the live
+  # trace where ai-docs-publisher.md referenced
+  # `skills/publish/scripts/delete.sh` but the script lived under
+  # `skills/unpublish/scripts/`. Static check catches it cheaply.
+  local refs
+  refs="$(grep -hoE '\$\{CLAUDE_PLUGIN_ROOT\}/skills/[A-Za-z0-9_-]+/scripts/[A-Za-z0-9_.-]+\.sh' \
+    "$REPO_ROOT"/agents/*.md 2>/dev/null | sort -u)"
+  [ -n "$refs" ] || skip "no \${CLAUDE_PLUGIN_ROOT}/skills/.../scripts/*.sh references"
+
+  local missing=""
+  while IFS= read -r ref; do
+    [ -z "$ref" ] && continue
+    # Strip ${CLAUDE_PLUGIN_ROOT}/ to get a repo-relative path.
+    local rel="${ref#\$\{CLAUDE_PLUGIN_ROOT\}/}"
+    if [ ! -f "$REPO_ROOT/$rel" ]; then
+      missing="$missing
+  $ref (looking for $REPO_ROOT/$rel)"
+    fi
+  done <<< "$refs"
+
+  if [ -n "$missing" ]; then
+    echo "Agent prompt references script(s) that don't exist on disk:" >&2
+    echo "$missing" >&2
+    return 1
+  fi
+}
+
+@test "ai-docs-publisher prompt uses --target syntax for delete.sh (not --path/--sha)" {
+  # Why: delete.sh was rewritten to use the Git Trees API for atomic
+  # multi-file deletes (one commit, one Pages build, one 404 window). The
+  # agent prompt MUST call it with bundled --target <path>:<sha> args; the
+  # legacy --path / --sha per-file flags would exit 2 with "unknown arg" and
+  # also defeat the bundling design (one commit per file). A revert to the
+  # per-file shape is the most likely class of drift here.
+  local agent="$REPO_ROOT/agents/ai-docs-publisher.md"
+  [ -f "$agent" ] || skip "publisher agent not present"
+
+  # Positive: the prompt must call delete.sh with --target somewhere.
+  if ! grep -qE 'delete\.sh[^`]*--target' "$agent"; then
+    echo "publisher prompt does not call delete.sh with --target" >&2
+    grep -nE 'delete\.sh' "$agent" | head -3 >&2
+    return 1
+  fi
+
+  # Negative: the prompt must NOT use --path or --sha as flags to delete.sh
+  # on a line that mentions delete.sh.
+  if grep -nE 'delete\.sh[^`]*--(path|sha)\b' "$agent"; then
+    echo "publisher prompt still uses legacy --path/--sha for delete.sh" >&2
+    return 1
+  fi
+}
+
 @test "ai-docs-publisher prompt uses --pair syntax for publish.sh (not --src/--dest)" {
   # Why: publish.sh was rewritten to use the Git Trees API for atomic
   # md+html commits. The agent prompt MUST call it with --pair <src>:<dest>;
