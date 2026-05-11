@@ -9,8 +9,9 @@ setup() {
 teardown() { teardown_tmp_test_dir; }
 
 # delete.sh mirrors publish.sh's Git Trees API flow but skips the blob step:
-# we already hold the file's SHA (from find-remote.sh upstream) and only need
-# to drop entries from the new tree by setting their sha to null.
+# entries with sha:null in the new tree mark deletions. The pre-delete SHA
+# isn't required by the Trees API, so delete.sh accepts --target <path>
+# (no :sha suffix).
 #
 # Flow:
 #   1) GET repos/X                          → default_branch
@@ -57,7 +58,7 @@ exit 0
   capture="$TMP_TEST_DIR/capture"
   stub_gh_trees_delete_flow "$capture"
   run "$SCRIPT" --repo alice/ai-docs --message "Delete q2" \
-    --target "decks/2026-05-03/q2.html:abc123"
+    --target "decks/2026-05-03/q2.html"
   [ "$status" -eq 0 ]
   test -f "$capture.tree"
   grep -qE '"path":[[:space:]]*"decks/2026-05-03/q2\.html"' "$capture.tree"
@@ -71,8 +72,8 @@ exit 0
   capture="$TMP_TEST_DIR/capture"
   stub_gh_trees_delete_flow "$capture"
   run "$SCRIPT" --repo alice/ai-docs --message "Delete q2" \
-    --target "decks/2026-05-03/q2.md:abc111" \
-    --target "decks/2026-05-03/q2.html:abc222"
+    --target "decks/2026-05-03/q2.md" \
+    --target "decks/2026-05-03/q2.html"
   [ "$status" -eq 0 ]
   # Only ONE tree was POSTed (one commit, one PATCH).
   test -f "$capture.tree"
@@ -85,22 +86,16 @@ exit 0
 @test "fails on missing required args" {
   run "$SCRIPT" --repo alice/ai-docs --message "x"
   [ "$status" -ne 0 ]
-  run "$SCRIPT" --repo alice/ai-docs --target "x:y"
+  run "$SCRIPT" --repo alice/ai-docs --target "x"
   [ "$status" -ne 0 ]
-  run "$SCRIPT" --message "x" --target "x:y"
+  run "$SCRIPT" --message "x" --target "x"
   [ "$status" -ne 0 ]
-}
-
-@test "rejects malformed --target (no colon)" {
-  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "no-colon"
-  [ "$status" -ne 0 ]
-  [[ "$output" == *target* ]]
 }
 
 @test "rejects target path with .. segments" {
   capture="$TMP_TEST_DIR/capture"
   stub_gh_trees_delete_flow "$capture"
-  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "../../etc/passwd:abc123"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "../../etc/passwd"
   [ "$status" -ne 0 ]
   [[ "$output" == *"invalid"* ]] || [[ "$output" == *".."* ]]
 }
@@ -108,7 +103,7 @@ exit 0
 @test "rejects absolute target path" {
   capture="$TMP_TEST_DIR/capture"
   stub_gh_trees_delete_flow "$capture"
-  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "/absolute.html:abc123"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "/absolute.html"
   [ "$status" -ne 0 ]
   [[ "$output" == *"invalid"* ]] || [[ "$output" == *"absolute"* ]]
 }
@@ -117,8 +112,8 @@ exit 0
   capture="$TMP_TEST_DIR/capture"
   stub_gh_trees_delete_flow "$capture"
   run "$SCRIPT" --repo alice/ai-docs --message "x" \
-    --target "decks/dup.md:aaa" \
-    --target "decks/dup.md:bbb"
+    --target "decks/dup.md" \
+    --target "decks/dup.md"
   [ "$status" -ne 0 ]
   [[ "$output" == *duplicate* ]]
 }
@@ -132,7 +127,7 @@ esac
 echo "main"
 exit 0
 '
-  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "decks/q2.md:abc"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "decks/q2.md"
   [ "$status" -ne 0 ]
   [[ "$output" == *"no commits"* || "$output" == *empty* || "$output" == *"initial commit"* ]]
 }
@@ -168,7 +163,7 @@ esac
 echo 'main'
 exit 0
 "
-  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "decks/q2.md:abc"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "decks/q2.md"
   [ "$status" -eq 0 ]
   [ "$(cat "$patch_counter")" -eq 2 ]
 }
@@ -199,11 +194,11 @@ esac
 echo "master"
 exit 0
 '
-  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "decks/q2.md:abc"
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "decks/q2.md"
   [ "$status" -eq 0 ]
 }
 
 @test "fails on unknown arg" {
-  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "decks/q2.md:abc" --extra-flag whatever
+  run "$SCRIPT" --repo alice/ai-docs --message "x" --target "decks/q2.md" --extra-flag whatever
   [ "$status" -ne 0 ]
 }

@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # DELETE one or more files atomically from the user's repo via the Git Trees
 # API. Multiple files land in ONE commit → ONE Pages build → ONE 404 timing
-# window. Mirrors publish.sh except blobs aren't created — we already hold
-# each file's SHA from find-remote.sh upstream.
+# window. Mirrors publish.sh except blobs aren't created — entries with
+# sha:null in the new tree mark deletions; the file's pre-delete SHA isn't
+# required by the API.
 #
-# Usage: delete.sh --repo <owner>/<repo> --message <msg> --target <path>:<sha> [--target ...]
+# Usage: delete.sh --repo <owner>/<repo> --message <msg> --target <path> [--target ...]
 #   --repo     owner/repo string
 #   --message  commit message
-#   --target   remote-path : current-blob-sha mapping (repeatable). The SHA
-#              comes from find-remote.sh (same flow the publisher agent uses
-#              to surface candidates). Path and sha are separated by a
-#              literal ':'; paths with colons aren't supported (rare).
+#   --target   remote-path to delete (repeatable). Path is repo-relative —
+#              no leading '/' and no '..' segments.
 #
 # Flow:
 #   1) GET repos/X                           → default_branch
@@ -30,20 +29,14 @@ set -euo pipefail
 REPO=""
 MSG=""
 PATHS=()
-SHAS=()
 
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --repo)    REPO="$2"; shift 2 ;;
     --message) MSG="$2"; shift 2 ;;
     --target)
-      target="$2"
-      case "$target" in
-        *:*) ;;
-        *) echo "invalid --target (expected <path>:<sha>): $target" >&2; exit 2 ;;
-      esac
-      PATHS+=("${target%%:*}")
-      SHAS+=("${target#*:}")
+      [[ -n "${2:-}" ]] || { echo "--target requires a value" >&2; exit 2; }
+      PATHS+=("$2")
       shift 2
       ;;
     *) echo "unknown arg: $1" >&2; exit 2 ;;

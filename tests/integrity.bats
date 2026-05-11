@@ -257,10 +257,13 @@ declared_agent_skill_refs() {
 @test "ai-docs-publisher prompt uses --target syntax for delete.sh (not --path/--sha)" {
   # Why: delete.sh was rewritten to use the Git Trees API for atomic
   # multi-file deletes (one commit, one Pages build, one 404 window). The
-  # agent prompt MUST call it with bundled --target <path>:<sha> args; the
-  # legacy --path / --sha per-file flags would exit 2 with "unknown arg" and
-  # also defeat the bundling design (one commit per file). A revert to the
-  # per-file shape is the most likely class of drift here.
+  # agent prompt MUST call it with bundled --target <path> args; the legacy
+  # --path / --sha per-file flags would exit 2 with "unknown arg" and also
+  # defeat the bundling design (one commit per file). A revert to the
+  # per-file shape is the most likely class of drift here. (Earlier
+  # iterations accepted --target <path>:<sha>; the :sha suffix was dropped
+  # once we confirmed the Trees API marks deletions via sha:null in the new
+  # tree and doesn't require the pre-delete SHA.)
   local agent="$REPO_ROOT/agents/ai-docs-publisher.md"
   [ -f "$agent" ] || skip "publisher agent not present"
 
