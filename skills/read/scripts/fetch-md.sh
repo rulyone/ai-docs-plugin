@@ -7,7 +7,11 @@ set -euo pipefail
 
 URL="${1:?usage: fetch-md.sh <md-url>}"
 
-SLUG="$(basename "$URL")"
+# Strip query string and fragment before deriving the slug — otherwise URLs like
+# https://example.com/q2.md?token=X would produce "/tmp/q2.md?token=X", which
+# isn't a valid filename on most filesystems.
+CLEAN_URL="${URL%%[\?#]*}"
+SLUG="$(basename "$CLEAN_URL")"
 case "$SLUG" in
   *.md) ;;
   *) SLUG="${SLUG}.md" ;;

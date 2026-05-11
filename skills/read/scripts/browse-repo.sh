@@ -7,12 +7,26 @@ set -euo pipefail
 
 REPO="${1:?usage: browse-repo.sh <owner>/<repo>}"
 
+# Cap on per-file H1 lookups. Above this, we skip the per-file gh api calls
+# and emit only paths (one tree call vs. N contents calls). Avoids API thrash
+# on large repos and keeps browse mode interactively snappy.
+MAX_TITLES="${BROWSE_REPO_MAX_TITLES:-25}"
+
 # Single recursive tree fetch — cheap, one API call.
 TREE="$(gh api "repos/$REPO/git/trees/HEAD?recursive=1" --jq '.tree[] | select(.type=="blob" and (.path | endswith(".md"))) | .path' 2>/dev/null || true)"
 
 if [[ -z "$TREE" ]]; then
   echo "(no .md files found in $REPO)"
   exit 0
+fi
+
+SORTED="$(printf '%s\n' "$TREE" | sort)"
+COUNT="$(printf '%s\n' "$SORTED" | grep -c '.' || true)"
+
+SKIP_TITLES=0
+if [[ "$COUNT" -gt "$MAX_TITLES" ]]; then
+  SKIP_TITLES=1
+  echo "(repo has $COUNT .md files; skipping H1 title lookups — limit is $MAX_TITLES. Set BROWSE_REPO_MAX_TITLES to override.)"
 fi
 
 # Group by top-level folder. Sort first so same-folder files cluster, then emit
@@ -26,6 +40,10 @@ while IFS= read -r path; do
     echo "$top/"
     current_folder="$top"
   fi
+  if [[ "$SKIP_TITLES" -eq 1 ]]; then
+    echo "  - ${path#"$top"/}"
+    continue
+  fi
   # Pull H1 (cheap — fetch contents endpoint, decode, grep first H1)
   title="$(gh api "repos/$REPO/contents/$path" --jq '.content' 2>/dev/null \
     | base64 --decode 2>/dev/null \
@@ -37,4 +55,4 @@ while IFS= read -r path; do
   else
     echo "  - ${path#"$top"/}"
   fi
-done <<< "$(printf '%s\n' "$TREE" | sort)"
+done <<< "$SORTED"

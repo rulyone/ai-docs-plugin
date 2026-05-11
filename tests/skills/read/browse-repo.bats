@@ -8,6 +8,50 @@ setup() {
 }
 teardown() { teardown_tmp_test_dir; }
 
+@test "skips H1 lookups when repo exceeds title cap" {
+  # Generate a 30-file tree (cap is 25 by default). Stub the contents branch to
+  # fail loudly if hit — the script must NOT call it under the cap.
+  stub_bin gh '#!/bin/bash
+case "$2" in
+  *trees*)
+    for i in $(seq 1 30); do
+      printf "docs/doc-%02d.md\n" "$i"
+    done
+    ;;
+  *contents*)
+    echo "FAIL: contents endpoint should not be called when over cap" >&2
+    exit 1
+    ;;
+esac
+'
+  run "$SCRIPT" "owner/big-ai-docs"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"skipping H1 title lookups"* ]]
+  [[ "$output" == *"30"* ]]
+  # No titles in parentheses on any of the lines.
+  ! echo "$output" | grep -qE '  - .* \('
+}
+
+@test "BROWSE_REPO_MAX_TITLES env var raises the cap" {
+  # 30 files with cap=100 → should fetch titles for every file (no skip note).
+  stub_bin gh '#!/bin/bash
+case "$2" in
+  *trees*)
+    for i in $(seq 1 30); do
+      printf "docs/doc-%02d.md\n" "$i"
+    done
+    ;;
+  *contents*)
+    echo "IyBUaXRsZQo="
+    ;;
+esac
+'
+  BROWSE_REPO_MAX_TITLES=100 run "$SCRIPT" "owner/big-ai-docs"
+  [ "$status" -eq 0 ]
+  [[ "$output" != *"skipping H1 title lookups"* ]]
+  [[ "$output" == *"(Title)"* ]]
+}
+
 @test "groups md files by top-level folder with H1 titles" {
   # Stub gh: emulate `gh api repos/<o>/<r>/git/trees/HEAD?recursive=1`
   # and `gh api repos/<o>/<r>/contents/<path> --jq .content`.

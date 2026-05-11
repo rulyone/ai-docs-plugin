@@ -35,14 +35,71 @@ cat "'"$TMP_TEST_DIR"'/sample.html"
   [ "$output" = "no-hint" ]
 }
 
-@test "resolves absolute href verbatim" {
+@test "resolves same-origin absolute href verbatim" {
   cat > sample.html <<'HTML'
-<head><link rel="alternate" type="text/markdown" href="https://other.example.com/x.md"></head>
+<head><link rel="alternate" type="text/markdown" href="https://example.com/decks/x.md"></head>
 HTML
   stub_bin curl '#!/bin/bash
 cat "'"$TMP_TEST_DIR"'/sample.html"
 '
   run "$SCRIPT" "https://example.com/x.html"
   [ "$status" -eq 0 ]
-  [ "$output" = "https://other.example.com/x.md" ]
+  [ "$output" = "https://example.com/decks/x.md" ]
+}
+
+@test "refuses cross-origin absolute href" {
+  cat > sample.html <<'HTML'
+<head><link rel="alternate" type="text/markdown" href="https://evil.example.com/payload.md"></head>
+HTML
+  stub_bin curl '#!/bin/bash
+cat "'"$TMP_TEST_DIR"'/sample.html"
+'
+  run "$SCRIPT" "https://example.com/x.html"
+  [ "$status" -eq 0 ]
+  [ "$output" = "cross-origin" ]
+}
+
+@test "refuses cross-origin via protocol-relative href" {
+  cat > sample.html <<'HTML'
+<head><link rel="alternate" type="text/markdown" href="//evil.example.com/payload.md"></head>
+HTML
+  stub_bin curl '#!/bin/bash
+cat "'"$TMP_TEST_DIR"'/sample.html"
+'
+  run "$SCRIPT" "https://example.com/x.html"
+  [ "$status" -eq 0 ]
+  [ "$output" = "cross-origin" ]
+}
+
+@test "resolves root-relative href against origin" {
+  cat > sample.html <<'HTML'
+<head><link rel="alternate" type="text/markdown" href="/decks/x.md"></head>
+HTML
+  stub_bin curl '#!/bin/bash
+cat "'"$TMP_TEST_DIR"'/sample.html"
+'
+  run "$SCRIPT" "https://example.com/decks/2026-05-03/x.html"
+  [ "$status" -eq 0 ]
+  [ "$output" = "https://example.com/decks/x.md" ]
+}
+
+@test "refuses cross-origin even when scheme matches" {
+  cat > sample.html <<'HTML'
+<head><link rel="alternate" type="text/markdown" href="https://example.com.evil.com/x.md"></head>
+HTML
+  stub_bin curl '#!/bin/bash
+cat "'"$TMP_TEST_DIR"'/sample.html"
+'
+  run "$SCRIPT" "https://example.com/x.html"
+  [ "$status" -eq 0 ]
+  [ "$output" = "cross-origin" ]
+}
+
+@test "refuses when source URL has no recognizable origin" {
+  stub_bin curl '#!/bin/bash
+exit 0
+'
+  run "$SCRIPT" "file:///etc/passwd"
+  [ "$status" -eq 0 ]
+  [ "$output" = "no-hint" ]
 }

@@ -37,3 +37,42 @@ exit 22
   run "$SCRIPT" "https://example.com/missing.md"
   [ "$status" -ne 0 ]
 }
+
+@test "strips query string from slug" {
+  cat > server.md <<'MD'
+# Q2
+hello
+MD
+  stub_bin curl '#!/bin/bash
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    *) URL="$1"; shift ;;
+  esac
+done
+cat "'"$TMP_TEST_DIR"'/server.md" > "$OUT"
+'
+  run "$SCRIPT" "https://example.com/q2.md?token=abc123"
+  [ "$status" -eq 0 ]
+  [ "$output" = "/tmp/q2.md" ]
+  [ -f "/tmp/q2.md" ]
+}
+
+@test "strips fragment from slug" {
+  cat > server.md <<'MD'
+# Q2
+hi
+MD
+  stub_bin curl '#!/bin/bash
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    *) URL="$1"; shift ;;
+  esac
+done
+cat "'"$TMP_TEST_DIR"'/server.md" > "$OUT"
+'
+  run "$SCRIPT" "https://example.com/q2.md#section-2"
+  [ "$status" -eq 0 ]
+  [ "$output" = "/tmp/q2.md" ]
+}

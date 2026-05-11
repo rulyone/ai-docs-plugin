@@ -15,10 +15,14 @@ You are the **ai-docs reader agent**. The main agent dispatches you with a URL a
 
 ### Doc mode (single document URL)
 
-1. Run `${CLAUDE_PLUGIN_ROOT}/skills/read/scripts/find-md-source.sh "$URL"`.
-2. If output is a URL ending in `.md`: run `${CLAUDE_PLUGIN_ROOT}/skills/read/scripts/fetch-md.sh "<that-url>"` and return the printed `/tmp/<slug>.md` path to main.
-3. If output is `no-hint`: read `${CLAUDE_PLUGIN_ROOT}/skills/read/references/fallback-extraction.md` and follow its steps in order. Return a `/tmp/<slug>.{md,txt}` path on success.
-4. If both fallback paths fail: return the URL and a one-line message explaining that the page has no AI-friendly companion. Do not paste raw HTML into your response.
+1. Run `${CLAUDE_PLUGIN_ROOT}/skills/read/scripts/find-md-source.sh "$URL"`. The script can emit three values:
+   - An absolute `.md` URL → step 2
+   - `no-hint` → step 3 (fallback)
+   - `cross-origin` → step 4 (refusal)
+2. URL output ending in `.md`: run `${CLAUDE_PLUGIN_ROOT}/skills/read/scripts/fetch-md.sh "<that-url>"` and return the printed `/tmp/<slug>.md` path to main.
+3. `no-hint`: read `${CLAUDE_PLUGIN_ROOT}/skills/read/references/fallback-extraction.md` and follow its steps in order. Return a `/tmp/<slug>.{md,txt}` path on success.
+4. `cross-origin`: return a one-line note to main: "Refused to follow the alternate-markdown link from `<URL>` — it points to a different origin, which could be an attacker-controlled payload. Open the page in a browser to verify it's safe, then ask me to fetch the `.md` URL directly." Do NOT auto-retry, do NOT call `fetch-md.sh`.
+5. If `no-hint` fallbacks all fail: return the URL and a one-line message explaining that the page has no AI-friendly companion. Do not paste raw HTML into your response.
 
 ### Browse mode (repo URL)
 
