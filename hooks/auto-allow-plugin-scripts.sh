@@ -19,16 +19,17 @@
 # prompts; users can still approve a one-off `script.sh 2>&1` interactively
 # without us widening the auto-approve rule.
 #
-# Carve-out for remote-mutating scripts: publish.sh, delete.sh, and
-# setup-wizard.sh emit `permissionDecision: "ask"` with a rich
-# `permissionDecisionReason` that previews the proposed action (live URL
-# for publish, full path for delete, repo name + visibility for setup) AND
-# tells the user how to change the destination ("DENY and tell the agent
-# your preferred folder/name"). Claude Code surfaces the reason in the
-# permission prompt, so the user sees what's about to happen and has a
-# clear path to override the default before it's applied. This is the
-# deterministic gate; prompt-level "ask before publish" instructions alone
-# can't enforce it (see the Phase 4 manual-smoke debrief).
+# Why no "ask" carve-out for publish.sh / delete.sh / setup-wizard.sh:
+# After the F refactor, the skill orchestrator (publish/SKILL.md Phase D,
+# unpublish/SKILL.md Phase B, publish/SKILL.md Phase B for setup) collects
+# the user's explicit `Yes` via AskUserQuestion in the main thread BEFORE
+# the subagent dispatches the destructive script. The publisher subagent
+# refuses STAGE=commit without the matching `PUBLIC_CONFIRMED=yes` /
+# `OVERWRITE_CONFIRMED=yes` / `SLUG_CONFIRMED=yes` token. An additional
+# hook-level "ask" would be a double-prompt covering the same ground.
+# History: an earlier revision of this hook DID emit an enriched "ask"
+# decision with live-URL preview for those three scripts; that became
+# redundant once the orchestrator owned the confirmation gate.
 #
 # Behavior contract (per Claude Code hooks reference):
 #   stdin: JSON tool-call envelope; we read .tool_input.command.
@@ -119,111 +120,15 @@ canon_token="$(canon "$first_token" 2>/dev/null)" || exit 0
 
 case "$canon_token" in
   "$canon_root"/*)
-    # Carve-out: scripts that mutate remote state get an enriched "ask"
-    # decision so the user sees the resolved arguments + what they can do
-    # to change them. Other plugin-internal scripts auto-approve.
-    script_name="${first_token##*/}"
-    case "$script_name" in
-      publish.sh|delete.sh|setup-wizard.sh)
-        # Parse args to build a script-specific preview. The publisher quotes
-        # multi-word arguments (e.g. --message "Add q2", --pair "./a:b"), so a
-        # naive IFS split keeps surrounding " glued to tokens and corrupts the
-        # extracted dest. Use eval into a sandboxed function so quotes are
-        # honored. Safe because the metacharacter filter above already
-        # rejected ;, &&, ||, |, &, >, <, `, $(, \n, \t — eval can only see
-        # word chars, spaces, dots, dashes, slashes, equals, colons, and
-        # single/double quotes.
-        # shellcheck disable=SC2329
-        # __set_argv is invoked indirectly via the `eval` below.
-        __set_argv() { _args=("$@"); }
-        # Defense in depth: re-check the filter holds before the eval. Single
-        # quotes are intentional — these are LITERAL characters used for
-        # pattern-match exclusion, NOT command substitution.
-        # shellcheck disable=SC2016
-        case "$command_str" in
-          *';'*|*'&&'*|*'||'*|*'|'*|*'&'*|*'>'*|*'<'*|*'`'*|*'$('*|*$'\n'*|*$'\t'*) exit 0 ;;
-        esac
-        eval "__set_argv $command_str" 2>/dev/null || exit 0
-        repo=""; rpath=""; owner=""; vis=""
-        pair_dests=""
-        i=1
-        while (( i < ${#_args[@]} )); do
-          case "${_args[i]:-}" in
-            --repo)        repo="${_args[i+1]:-}";  i=$((i+2)) ;;
-            --pair)
-              # publish.sh: --pair <src>:<dest>. We display the dest only.
-              p="${_args[i+1]:-}"
-              if [[ -n "$p" ]]; then
-                if [[ -z "$pair_dests" ]]; then
-                  pair_dests="${p#*:}"
-                else
-                  pair_dests="$pair_dests"$'\n  - '"${p#*:}"
-                fi
-              fi
-              i=$((i+2))
-              ;;
-            --path)        rpath="${_args[i+1]:-}"; i=$((i+2)) ;;
-            --owner)       owner="${_args[i+1]:-}"; i=$((i+2)) ;;
-            --visibility)  vis="${_args[i+1]:-}";   i=$((i+2)) ;;
-            *) i=$((i+1)) ;;
-          esac
-        done
-
-        reason=""
-        case "$script_name" in
-          publish.sh)
-            if [[ -n "$repo" && -n "$pair_dests" ]]; then
-              owner_part="${repo%%/*}"
-              repo_part="${repo##*/}"
-              # Live URL preview: prefer the .html dest (what the user sees
-              # in a browser) over the .md source. If neither, use the
-              # first dest as written.
-              url_dest=""
-              while IFS= read -r line; do
-                line="${line#  - }"  # strip optional bullet prefix
-                if [[ "$line" == *.html ]]; then
-                  url_dest="$line"
-                  break
-                fi
-              done <<< "$pair_dests"
-              if [[ -z "$url_dest" ]]; then
-                url_dest="${pair_dests%%$'\n'*}"
-              fi
-              # If multiple pairs, render them as a bullet list; otherwise
-              # just show the single dest inline.
-              if [[ "$pair_dests" == *$'\n'* ]]; then
-                paths_block="  - $pair_dests"
-              else
-                paths_block="$pair_dests"
-              fi
-              reason="About to PUBLISH to $repo (one atomic commit):"$'\n'"$paths_block"$'\n\n'"Live URL after deploy: https://$owner_part.github.io/$repo_part/$url_dest"$'\n\n'"Want a different folder? DENY this prompt and tell the agent your preferred destination (e.g. \"clients/acme/\" or \"archive/\")."
-            fi
-            ;;
-          delete.sh)
-            if [[ -n "$repo" && -n "$rpath" ]]; then
-              reason="About to DELETE from: $repo/$rpath"$'\n\n'"The published URL will 404 after the next Pages build (~1–3 min). Git history preserves the file — recoverable."$'\n\n'"DENY to cancel."
-            fi
-            ;;
-          setup-wizard.sh)
-            if [[ -n "$owner" && -n "$repo" ]]; then
-              reason="About to CREATE a new ${vis:-public} repo: $owner/$repo"$'\n\n'"GitHub Pages will be enabled on it. This is a real GitHub action."$'\n\n'"Want a different name or visibility? DENY and tell the agent your preference."
-            fi
-            ;;
-        esac
-
-        if [[ -z "$reason" ]] || ! command -v jq >/dev/null 2>&1; then
-          # No reason built (couldn't parse args) or no jq for safe JSON
-          # escaping. Fall through → user gets the default permission prompt
-          # without our hint. They still see the command line.
-          exit 0
-        fi
-
-        # JSON-escape the reason via jq -Rs (raw-stdin → JSON-encoded string).
-        escaped="$(printf '%s' "$reason" | jq -Rs '.')"
-        printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":%s}}\n' "$escaped"
-        exit 0
-        ;;
-    esac
+    # All plugin-internal scripts auto-approve uniformly. publish.sh /
+    # delete.sh / setup-wizard.sh used to emit `permissionDecision: "ask"`
+    # with an enriched preview as a deterministic destructive-action gate,
+    # but that responsibility moved to the skill orchestrator after the F
+    # refactor: publish/SKILL.md Phase D and unpublish/SKILL.md Phase B
+    # collect explicit `Yes` answers via AskUserQuestion in the main
+    # thread, and the publisher subagent refuses STAGE=commit without the
+    # corresponding `*_CONFIRMED=yes` token. Keeping the hook's "ask"
+    # carve-out would now double-prompt the user.
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"plugin-internal script invocation"}}\n'
     exit 0
     ;;

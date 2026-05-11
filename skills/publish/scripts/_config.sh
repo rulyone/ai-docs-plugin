@@ -10,6 +10,18 @@ set -euo pipefail
 CMD="${1:?usage: _config.sh path|read|write}"
 
 resolve_path() {
+  # Project-scope override: walk CWD ancestors for an .ai-docs/ marker dir.
+  # First match wins. Lets a user override the install-scope default by running
+  # `mkdir <proj>/.ai-docs` from any project root.
+  local dir="$PWD"
+  while [[ "$dir" != "/" && -n "$dir" ]]; do
+    if [[ -d "$dir/.ai-docs" ]]; then
+      echo "$dir/.ai-docs/config.json"
+      return
+    fi
+    dir="$(dirname "$dir")"
+  done
+
   local root="${CLAUDE_PLUGIN_ROOT:-}"
   if [[ -z "$root" ]]; then
     # Fallback: derive from script location (scripts/ → publish/ → skills/ → plugin root).

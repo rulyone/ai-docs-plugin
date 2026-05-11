@@ -99,4 +99,8 @@ JSON
 )"
 
 echo "$CONFIG_JSON" | "$SCRIPT_DIR/_config.sh" write
-echo "Setup complete. Config saved at: $("$SCRIPT_DIR/_config.sh" path)"
+SAVED_PATH="$("$SCRIPT_DIR/_config.sh" path)"
+echo "Setup complete. Config saved at: $SAVED_PATH"
+if [[ "$SAVED_PATH" == "$HOME/.config/ai-docs/config.json" ]]; then
+  echo "Tip: to use a different repo for a specific project, run \`mkdir <project>/.ai-docs\` in that project's root and re-run publish — the wizard will save config there instead."
+fi

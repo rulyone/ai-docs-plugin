@@ -4,6 +4,46 @@ All notable changes to this plugin will be documented in this file.
 
 ## [Unreleased]
 
+### Removed — destructive-script "ask" carve-out in auto-allow-plugin-scripts hook
+
+- The `auto-allow-plugin-scripts.sh` PreToolUse hook used to emit `permissionDecision: "ask"` with an enriched `permissionDecisionReason` (live URL preview, repo + visibility, "DENY to change destination" hint) for `publish.sh` / `delete.sh` / `setup-wizard.sh`. With the F refactor, the skill orchestrator now owns user confirmation: `publish/SKILL.md` Phase B/D and `unpublish/SKILL.md` Phase B collect the user's explicit `Yes` via `AskUserQuestion` in the main thread BEFORE the subagent dispatches the destructive script. The hook-level "ask" became a redundant second prompt covering the same gate. These three scripts now auto-allow uniformly like every other plugin-internal script.
+- Hook simplified: ~100 LOC of args-parsing + preview-text construction removed. Behavior contract for non-carve-out paths unchanged.
+- Bats: 5 carve-out test cases replaced with 3 auto-allow assertions for the same scripts; the "malformed args fall through" case was carve-out-specific and removed.
+
+### Changed — publish multi-doc + opener contract
+
+- **Multi-doc batching documented.** Phase C (propose) MAY run in parallel; Phase D (gates) SHOULD combine across slugs when the `needs_confirm` shape is identical; Phase E (commit) MUST run sequentially. Sequential commits eliminate the PATCH-ref race that triggered 422 retries in the parallel-commit trace.
+- **Strict success opener.** Publisher subagent's commit success message MUST start with `Published: ...` (or `Unpublished: ...`) — no preamble, no analysis paragraph before the opener. Additional context (retry notes, SHA detail) may follow on subsequent lines.
+
+### Changed — publish Proposal contract (post-F refinements)
+
+- **`needs_confirm` is now a comma-separated set, not exclusive.** When a publish is both public-visibility AND collides with an existing remote path, the propose stage emits `needs_confirm: public,overwrite`. Phase D of the orchestrator iterates the set and fires both gates (vs the previous design where the subagent improvised an "and also overwrite" note that main had to parse). Subset values: any of `public`, `overwrite` (or `slug` for delete mode), or `none`.
+- **`stale_paths` field added to publish-mode Proposal.** find-remote.sh hits that match the slug but NOT the proposed dest path (typical post-DEST_PATH-bug legacy nested copies, or republishes to a new date subfolder) now surface as `stale_paths: <paths>`. The orchestrator appends an informational `Note: legacy copies still served at ...` line to the success output. Never auto-deleted — user runs `/ai-docs:unpublish <slug>` to clean up.
+- **Collision semantics tightened.** `collision` now only lists paths exactly matching `<DEST_PATH>.md` or `<DEST_PATH>.html`. find-remote hits that match the slug but not the dest are routed to `stale_paths` instead. Previous behavior conflated the two and made the orchestrator improvise.
+
+### Changed — publish orchestration
+
+- **Main thread now owns ALL user interaction.** Setup questions, public-publish confirmation, overwrite confirmation, and delete confirmation all live in the skill main thread (via `AskUserQuestion`), not the subagent. The publisher subagent moved to a stateless, staged contract: `STAGE=propose` (read config, compute path, find collisions, return a `Proposal:` block) and `STAGE=commit` (validate confirmation tokens, run `publish.sh` / `delete.sh`).
+- **Dispatches capped at 2 per cold-start, 1 for warm + private + no-collision** publish. Prior architecture would re-dispatch the subagent for every wizard question (3–6 dispatches in the common case), losing state between rounds. The new contract sends complete state on every dispatch.
+- **Confirmation gates are explicit tokens.** `PUBLIC_CONFIRMED=yes`, `OVERWRITE_CONFIRMED=yes`, and `SLUG_CONFIRMED=yes` are required for the relevant `STAGE=commit` paths. The subagent refuses commits when a required token is missing — no fallback path can bypass the gate.
+- **Config writes happen on the main thread, not in the subagent.** Setup wizard (`setup-wizard.sh`) and existing-repo path (`init-existing.sh`) are invoked from Phase B of the publish SKILL.md. This sidesteps the auto-mode classifier denial that hit the subagent-owned config write — the classifier is friendlier to writes made in direct response to an in-transcript `AskUserQuestion` answer than to writes made inside a subagent's relayed-authorization context.
+- **New `skills/publish/scripts/init-existing.sh` helper.** Deterministic JSON write for the existing-repo path. Replaces the inline-heredoc pattern that was the root cause of the 0-byte-config bug under parallel-dispatch race conditions.
+- **`DEST_PATH` semantics tightened.** Now strictly "path without extension"; files land at `<DEST_PATH>.md` + `<DEST_PATH>.html`. Old prompt accidentally treated the value as a directory in some paths, producing nested `iterm2/iterm2.html` URLs.
+
+### Changed — unpublish
+
+- Same staged contract as publish (`STAGE=propose | commit`, `SLUG_CONFIRMED=yes`). Mandatory destructive-confirmation prompt and CWD-removal opt-in moved to the main thread.
+
+### Added — askuser-protocol
+
+- New non-user-invocable skill `skills/askuser-protocol/SKILL.md` defines the canonical orchestrator/subagent boundary: subagents must not invoke `AskUserQuestion`, must not emit prose questions, and must return a structured **Blocker Report** when they discover missing input that wasn't supplied in the dispatch prompt. Every subagent preloads this skill via the `skills:` frontmatter field. Single source of truth; no per-agent duplication.
+- Pattern informed by [MoAI-ADK](https://github.com/modu-ai/moai-adk) (Apache 2.0). Rule paraphrased for our setup; no verbatim text or code reuse. Their `.claude/rules/moai/core/askuser-protocol.md` is the upstream original.
+
+### Added — configuration
+
+- **Per-project repo overrides.** `_config.sh resolve_path` now walks CWD ancestors looking for an `.ai-docs/` marker directory before falling back to the install-scope-derived path. User-scope users (most installs) can now publish project A to `repo-a` and project B to `repo-b` without re-running global setup or hand-editing JSON. Workflow: `mkdir <proj>/.ai-docs` from a project root, then run publish — the wizard re-runs (no config at the marker yet) and saves to `<proj>/.ai-docs/config.json` (auto-gitignored). Future publishes from anywhere inside that project read the project-scope config; other projects keep using the user-scope default. Backward compatible.
+- Setup wizard prints a tip line after user-scope setup explaining the per-project override path. Suppressed when the wizard already wrote project-scope.
+
 ### Changed — publish
 
 - **Private GitHub Pages now supported.** The setup wizard prompts public (default) or private during create-path setup; the agent detects visibility for existing-repo paths via `gh api repos/X --jq .private`. Chosen value persists into `config.json` under a new `visibility` field. Configs predating this field are treated as `public` and silently rewritten on first read.

@@ -67,12 +67,15 @@ If a prerequisite is missing or `gh` isn't authenticated, the `build-error-conte
 
 ## Configuration
 
-The plugin auto-detects its install scope on first publish:
+The setup wizard runs on first publish — no manual config needed. By default, the wizard saves to `~/.config/ai-docs/config.json` and that config applies to every project.
 
-- **User-scope** (most installs) → `~/.config/ai-docs/config.json`
-- **Project-scope** (when invoked inside an `.ai-docs/`-marked project) → `<project-root>/.ai-docs/config.json` (auto-gitignored)
+To use a different repo for a specific project, create the marker directory and re-run publish from that project's root:
 
-The setup wizard runs on first publish — no manual config needed.
+```bash
+mkdir <project>/.ai-docs
+```
+
+The wizard re-runs (no config yet at the marker) and saves to `<project>/.ai-docs/config.json` (auto-gitignored). Future publishes from anywhere inside that project read the project-scope config; other projects keep using the user-scope default.
 
 ## Architecture
 

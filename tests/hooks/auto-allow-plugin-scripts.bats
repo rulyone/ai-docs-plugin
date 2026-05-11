@@ -121,49 +121,15 @@ teardown() { teardown_tmp_test_dir; }
   [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
-# Carve-outs: scripts that mutate remote state (PUT/DELETE to the user's repo,
-# or `gh repo create`) emit `permissionDecision: "ask"` with a rich reason
-# that previews the action AND tells the user how to change the destination.
-# Claude Code surfaces the reason in the permission prompt so the user can
-# either approve the default or DENY to redirect to a different folder/name.
-# This is the deterministic gate that prompt-level "ask before publish"
-# instructions can't reliably enforce.
-@test "publish.sh single pair emits ask + rich reason with live URL preview" {
-  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
-  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add --pair ./q2.html:decks/2026-05-03/q2.html"
-  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
-  run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'"permissionDecision":"ask"'* ]]
-  [[ "$output" == *"PUBLISH"* ]]
-  [[ "$output" == *"alice/ai-docs"* ]]
-  [[ "$output" == *"decks/2026-05-03/q2.html"* ]]
-  [[ "$output" == *"https://alice.github.io/ai-docs/decks/2026-05-03/q2.html"* ]]
-  [[ "$output" == *"DENY"* ]]
-  [[ "$output" == *"different folder"* ]]
-}
-
-@test "publish.sh .md-only publish: URL preview falls back to first dest" {
-  # When no --pair has a .html dest, the URL-preview "prefer .html" logic
-  # should fall back to the first dest as written. Catches a regression
-  # where someone tightens the prefer-.html branch into "require-.html"
-  # and breaks the source-only / md-only publish path.
-  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
-  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add --pair ./notes.md:notes/2026-05-03/notes.md"
-  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
-  run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'"permissionDecision":"ask"'* ]]
-  [[ "$output" == *"https://alice.github.io/ai-docs/notes/2026-05-03/notes.md"* ]]
-  # The atomic-commit framing shouldn't claim "html" when there's no html.
-  [[ "$output" == *"notes/2026-05-03/notes.md"* ]]
-}
-
-@test "publish.sh multi-pair (md+html) lists both dests; URL preview prefers .html" {
+# After the F refactor, publish.sh / delete.sh / setup-wizard.sh no longer
+# get an enriched "ask" decision from this hook. The orchestrator
+# (publish/SKILL.md Phase D, unpublish/SKILL.md Phase B, publish/SKILL.md
+# Phase B) now collects the user's explicit Yes via AskUserQuestion in the
+# main thread, and the publisher subagent refuses STAGE=commit without the
+# corresponding *_CONFIRMED=yes token. A hook-level "ask" here would be a
+# double-prompt over the same gate. These three scripts now auto-allow
+# uniformly like every other plugin-internal script.
+@test "publish.sh auto-allows uniformly (no enriched 'ask' carve-out)" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
@@ -171,35 +137,23 @@ teardown() { teardown_tmp_test_dir; }
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"permissionDecision":"ask"'* ]]
-  # Both destinations appear in the reason.
-  [[ "$output" == *"decks/2026-05-03/q2.md"* ]]
-  [[ "$output" == *"decks/2026-05-03/q2.html"* ]]
-  # Reason mentions atomic / one commit.
-  [[ "$output" == *"atomic commit"* ]]
-  # Live URL preview prefers the .html (user-facing rendered page) over the
-  # .md (source). The .md was passed first; the URL line should still
-  # point at the .html.
-  [[ "$output" == *"https://alice.github.io/ai-docs/decks/2026-05-03/q2.html"* ]]
-  [[ "$output" != *"https://alice.github.io/ai-docs/decks/2026-05-03/q2.md"* ]]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
+  [[ "$output" != *'"permissionDecision":"ask"'* ]]
 }
 
-@test "delete.sh emits ask + rich reason with deletion preview" {
+@test "delete.sh auto-allows uniformly (no enriched 'ask' carve-out)" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
-  cmd="$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh --repo alice/ai-docs --path decks/2026-05-03/q2.md --sha deadbeef --message Delete"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh --repo alice/ai-docs --target decks/2026-05-03/q2.md --message Delete"
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"permissionDecision":"ask"'* ]]
-  [[ "$output" == *"DELETE"* ]]
-  [[ "$output" == *"alice/ai-docs/decks/2026-05-03/q2.md"* ]]
-  [[ "$output" == *"404"* ]]
-  [[ "$output" == *"DENY"* ]]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
+  [[ "$output" != *'"permissionDecision":"ask"'* ]]
 }
 
-@test "setup-wizard.sh emits ask + rich reason with repo creation preview" {
+@test "setup-wizard.sh auto-allows uniformly (no enriched 'ask' carve-out)" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/setup-wizard.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/setup-wizard.sh"
@@ -207,25 +161,8 @@ teardown() { teardown_tmp_test_dir; }
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
-  [[ "$output" == *'"permissionDecision":"ask"'* ]]
-  [[ "$output" == *"CREATE"* ]]
-  [[ "$output" == *"alice/ai-docs"* ]]
-  [[ "$output" == *"public"* ]]
-  [[ "$output" == *"DENY"* ]]
-}
-
-@test "publish.sh with malformed args (no --pair) falls through silently" {
-  # If we can't parse a destination, fall through rather than ship a
-  # half-built reason. The user still sees the default permission prompt
-  # with the raw command line.
-  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
-  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add"
-  input="{\"tool_input\":{\"command\":\"$cmd\"}}"
-  run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 0 ]
-  [ -z "$output" ]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
+  [[ "$output" != *'"permissionDecision":"ask"'* ]]
 }
 
 @test "falls through when command contains an embedded newline (chained command after JSON-decoded \\n)" {
@@ -288,48 +225,6 @@ teardown() { teardown_tmp_test_dir; }
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
   [[ "$output" == *'"permissionDecision":"allow"'* ]]
-}
-
-@test "publish.sh with multi-word --message and quoted --pair tokenizes argv correctly (rich URL preview)" {
-  # The publisher emits the canonical form documented in
-  # ai-docs-publisher.md: --message "Add q2" --pair "./q2.html:decks/q2.html".
-  # A naive IFS=' ' read split keeps the surrounding double-quotes glued to
-  # the tokens, so the dest extracted via `${p#*:}` becomes 'decks/q2.html"'
-  # (stray trailing quote) and the generated live URL is malformed. The hook
-  # must honor quotes when tokenizing argv. We decode the JSON reason and
-  # assert on its raw text, since the JSON encoding would otherwise hide
-  # the stray `"` as `\"` in the output bytes.
-  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
-  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message \"Add q2\" --pair \"./q2.md:decks/q2.md\" --pair \"./q2.html:decks/q2.html\""
-  input="$(printf '%s' "$cmd" | jq -Rs '{tool_input:{command:.}}')"
-  run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'"permissionDecision":"ask"'* ]]
-  reason="$(printf '%s' "$output" | jq -r '.hookSpecificOutput.permissionDecisionReason')"
-  [[ "$reason" == *"decks/q2.html"* ]]
-  [[ "$reason" == *"https://alice.github.io/ai-docs/decks/q2.html"* ]]
-  # No stray quote glued to a path. The tail's example list legitimately
-  # contains `"clients/acme/"`; the bug we're catching is `q2.html"` or
-  # `q2.md"` (path token followed by `"`).
-  [[ "$reason" != *'q2.html"'* ]]
-  [[ "$reason" != *'q2.md"'* ]]
-}
-
-@test "publish.sh with single-word quoted --message still works (no regression on simple case)" {
-  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
-  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
-  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message \"single\" --pair \"./q2.html:decks/q2.html\""
-  input="$(printf '%s' "$cmd" | jq -Rs '{tool_input:{command:.}}')"
-  run bash -c "echo '$input' | '$SCRIPT'"
-  [ "$status" -eq 0 ]
-  [[ "$output" == *'"permissionDecision":"ask"'* ]]
-  reason="$(printf '%s' "$output" | jq -r '.hookSpecificOutput.permissionDecisionReason')"
-  [[ "$reason" == *"decks/q2.html"* ]]
-  [[ "$reason" == *"https://alice.github.io/ai-docs/decks/q2.html"* ]]
-  [[ "$reason" != *'q2.html"'* ]]
 }
 
 @test "still auto-approves read-only / build scripts (find-remote, status, build-marp)" {

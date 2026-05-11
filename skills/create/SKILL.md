@@ -5,95 +5,62 @@ description: Use for authoring OR editing AI-friendly HTML documents in the user
 
 # create
 
-Author a new AI-friendly HTML document — paired with a clean markdown source — in the user's current working directory.
+Author or edit a paired `.md` + `.html` in CWD. Dispatches `ai-docs-builder`; main thread doesn't write files or run build scripts.
 
 ## When to fire
 
-Trigger on authoring OR editing requests for HTML / static-site content (this skill handles both new-creation and iteration on docs that already exist in the user's CWD).
+**Should trigger — creation:** "create an HTML deck about ...", "build a presentation on ...", "draft a report on ...", "/ai-docs:create some-topic", etc.
 
-**Should trigger — creation:**
-- "create an HTML deck about our Q2 metrics review"
-- "build a deck on the new product launch"
-- "generate a presentation about our roadmap"
-- "write an article on the auth migration"
-- "make an HTML page summarizing the postmortem"
-- "draft a report on April incidents"
-- "/ai-docs:create some-topic"
+**Should trigger — iteration:** "edit the login diagram ...", "update the rollout in auth-migration ...", "modify slide 3 of q3-roadmap deck", "remove the appendix from bar.md", "fix the typo in q2-metrics deck", etc.
 
-**Should trigger — iteration on an existing doc:**
-- "edit the login diagram to remove the invalid credentials path"
-- "update the rollout schedule in auth-migration to a 2-week phased plan"
-- "modify slide 3 of the q3-roadmap deck"
-- "change the title of the april-postmortem to ..."
-- "add a section on monitoring to the foo report"
-- "remove the appendix from bar.md"
-- "fix the typo in the q2-metrics deck"
-- "rewrite the intro of the launch announcement"
-
-The orchestrator should recognise iteration when the user references either a doc *type* (deck, report, page) or a slug-like name that matches an existing `.md` / `.html` file in CWD. Pass the existing path along in the BRIEF (see "Dispatch" below); the agent's iteration workflow takes over from there.
+The orchestrator recognizes iteration when the user references a doc *type* (deck, report, page) or a slug-like name matching an existing `.md`/`.html` in CWD. Pass the existing path in BRIEF; the builder's iteration workflow takes over.
 
 **Should NOT trigger:**
 - "publish my deck" → `publish` skill
-- "summarize this URL: ..." → `read` skill
-- "make a diagram" (with no doc context) → `mermaid` skill
+- "summarize this URL" → `read` skill
+- "make a diagram" (no doc context) → `mermaid` skill
 
-## The dual-purpose principle
+## Dual-purpose principle
 
-Every document this skill produces serves **two audiences equally well**:
-
-1. **AI consumers** (other Claude sessions, indexing agents, retrieval systems) — read the `.md` source. Want clean structured markdown.
-2. **Human reviewers** (the people you share the link with) — read the `.html` rendering. Want styled, browseable presentation.
-
-The conventions that make HTML AI-friendly (semantic tags, structured content, no JS-rendered DOM, sane heading outlines) also make it good HTML. There's no tradeoff — they're the same set of choices.
+Every doc serves two audiences: AI consumers read the `.md` (clean structured markdown), human reviewers read the `.html` (styled rendering). Conventions that make HTML AI-friendly (semantic tags, no JS-rendered DOM, sane heading outlines) also make it good HTML — no tradeoff.
 
 ## Static-output constraints
 
-The doc is plain HTML + markdown — no runtime, no server:
+Plain HTML + markdown. No runtime, no server, no API endpoints (pre-rendered), no databases (inline data or fetch from a URL reachable at view time). If the request needs server-side logic, surface the constraint + offer (a) snapshot as static doc or (b) different tool.
 
-- **No server code**, no API endpoints. Everything is pre-rendered.
-- **No databases** — data must be inlined or fetched from a URL reachable at view time.
-
-If the user's request needs server-side logic, surface that constraint and offer to either (a) render a snapshot of the data as a static doc, or (b) suggest a different tool.
-
-**Hosting-neutral:** `create` doesn't publish. Visibility (public Pages vs. private/paid Pages, or no publishing at all) is the `publish` skill's concern. If the user mentions sensitive content, ask whether they intend to publish publicly before drafting — don't refuse outright.
+**Hosting-neutral:** `create` doesn't publish. Visibility is the `publish` skill's concern. If sensitive content comes up, ask about publishing intent — don't refuse outright.
 
 ## Output convention
 
-The agent writes a pair of files into the user's CWD:
+- `./<slug>.md` — AI source (always)
+- `./<slug>.html` — rendered, with `<link rel="alternate" type="text/markdown" href="<slug>.md">` in `<head>`
 
-- `./<slug>.md` — the AI-friendly markdown source (always present)
-- `./<slug>.html` — the rendered HTML, with `<link rel="alternate" type="text/markdown" href="<slug>.md">` in `<head>`
-
-Slug is short kebab-case derived from the brief (e.g., `q2-metrics-review`, `april-postmortem`).
+Slug = short kebab-case derived from brief.
 
 ## Dispatch
 
-Invoke the `ai-docs-builder` agent (defined at `agents/ai-docs-builder.md` within this plugin) with the user's brief. Do NOT write files yourself — the agent handles drafting + the build step (MARP for decks, pandoc for reports, direct write for general HTML), keeping rendered HTML and intermediate template work out of main context.
-
-Use the Task tool, like:
+Invoke `ai-docs-builder` via Task. Do NOT write files yourself.
 
 ```
-description: "Build ai-docs document: <slug>"  (or "Edit ai-docs document: <slug>" for iteration)
+description: "Build ai-docs document: <slug>"   # or "Edit ai-docs document: <slug>"
 subagent_type: "ai-docs:ai-docs-builder"
 prompt: |
-  BRIEF: <the user's request, verbatim, plus any clarifications gathered>
-  DOC_TYPE: deck | report | general  (only if you've already classified)
+  BRIEF: <user's request verbatim + any clarifications>
+  DOC_TYPE: deck | report | general    # only if classified already
 ```
 
-For iteration on an existing doc: include the path or slug of the existing file directly in the BRIEF text (e.g., `BRIEF: edit ./login-flow.md to remove the invalid credentials branch from the sequence diagram`). The subagent's Step 0 detects iteration mode from the combination of an iteration verb and a path/slug reference. Do NOT pre-Read the existing `.md` from the main session — let the subagent do it inside its own context to keep rendered HTML and intermediate edits out of main agent context.
+For iteration, include the existing file's path or slug in BRIEF (`BRIEF: edit ./login-flow.md to remove the invalid path`). Step 0 of the builder detects iteration from iteration-verb + path/slug. Do NOT pre-Read the existing `.md` from main — let the subagent do it.
 
 ## After the agent returns
 
-The agent's final message tells you which path you're on. Use the **success-shape opener** as your discriminator:
+**Success** — message starts with `Doc saved: ./<slug>.md ... ./<slug>.html ...`. Surface verbatim. Trailing `/ai-docs:publish` line is the handoff signal. Done.
 
-**Success path** — agent's message starts with `Doc saved: ./<slug>.md ... ./<slug>.html ...`. Surface verbatim to the user; the trailing "ask Claude to publish" line is the handoff signal. You're done.
+**Rejection / pause** — agent paused (most common: declined Write/Edit). Surface verbatim and STOP. No redispatch. No "resume" / "continue" prompts — the user said no.
 
-**Anything else** — the agent paused mid-job. The most common cause is that the user declined a Write or Edit during the run. In that case the agent's message will say plainly that the operation was declined/rejected, name the file, and ask what to change. **Surface the agent's message verbatim and STOP — do not redispatch the agent.** Do NOT auto-retry with prompts like "resume", "continue", or "proceed with the edit" — the user already said no, and re-attempting the same edit will just trigger the same prompt and waste their time.
-
-Wait for the user's NEXT message before doing anything else. Once they reply with new guidance ("make it 3 weeks instead", "keep the original dates but rename the phases", etc.), dispatch a **fresh** Task to `ai-docs:ai-docs-builder` with their guidance folded into the BRIEF — e.g. `BRIEF: revise <slug>: <user's new guidance>`. Do not include the original rejected proposal as instructions to retry.
+When user replies with new guidance, dispatch a **fresh** Task with the guidance folded into BRIEF (`BRIEF: revise <slug>: <new guidance>`). Don't include the rejected proposal as retry instructions.
 
 ## What this skill must NOT do
 
-- Never write `.md` or `.html` files directly from the main agent — dispatch the builder.
-- Never run `npx`, `pandoc`, or `marp-cli` directly from the main agent.
-- Never ship JavaScript that fetches data at view time (violates the static-output principle).
+- Never write `.md` or `.html` from main — dispatch the builder.
+- Never run `npx`, `pandoc`, or `marp-cli` from main.
+- Never ship JavaScript that fetches data at view time.

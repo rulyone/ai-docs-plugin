@@ -5,25 +5,13 @@ description: Use when the user asks to publish, push, deploy, ship, update, or r
 
 # publish
 
-Push a paired `.md` + `.html` document to the user's configured GitHub Pages repo. First-time use also creates the repo and enables Pages — no manual GitHub UI work needed.
+Push a `.md` + `.html` pair to the configured GitHub Pages repo. Orchestrator (main thread) owns all user interaction; subagent executes one staged step per dispatch. See `ai-docs:askuser-protocol`.
 
 ## When to fire
 
-Trigger on requests to ship, push, or update a doc to the user's hosting:
+**Should trigger — publish:** "publish it", "push to GitHub Pages", "deploy this deck", "ship the postmortem", "/ai-docs:publish".
 
-**Should trigger — publish (new):**
-- "publish it"
-- "push to GitHub Pages"
-- "deploy this deck"
-- "ship the postmortem"
-- "make this live"
-- "/ai-docs:publish"
-
-**Should trigger — update (existing):**
-- "update the published version"
-- "republish q2"
-- "push the changes"
-- "republish to a new path"
+**Should trigger — update:** "update the published version", "republish q2", "push the changes".
 
 **Should NOT trigger:**
 - "create a deck about X" → `create` skill
@@ -33,83 +21,109 @@ Trigger on requests to ship, push, or update a doc to the user's hosting:
 
 ## Repo boundary
 
-This skill publishes ONLY to the user's configured repo (read from `~/.config/ai-docs/config.json` for user-scope installs, or `<project>/.ai-docs/config.json` for project-scope). Cross-author publishing is impossible by design — the agent refuses any request to write to a repo other than the configured one. To change the target repo, edit the config or remove it and re-trigger setup.
+Publishes ONLY to the configured repo. Project-scope (`<proj>/.ai-docs/config.json`) overrides user-scope (`~/.config/ai-docs/config.json`) when present — walk-up matches the closest `.ai-docs/` marker dir from CWD. Subagent refuses any non-configured repo.
 
-## First-time setup (automatic)
+## Orchestration
 
-If no config exists yet, the agent runs the **setup wizard** sub-flow before publishing:
+### Phase A — config state
 
-1. Verifies `gh auth status` (halts with instructions if not authenticated).
-2. Asks: existing repo, or create a new one?
-3. **Create:** asks for the name (default `ai-docs`), then asks visibility (public default, private requires paid plan), creates the repo with the chosen visibility, enables Pages from `main`/root, PUTs a tailored README, and persists the config (including the `visibility` field).
-4. **Existing:** asks for `<owner>/<repo>`, verifies it's reachable, detects its visibility via `gh api repos/<owner>/<repo> --jq .private`, and persists the config.
+1. `CONFIG_PATH=$(${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/_config.sh path)`.
+2. `test -s "$CONFIG_PATH"` → `present` (continue to Phase C; read config briefly to know `visibility`) or `missing` (Phase B first).
 
-After setup, the publish flow continues seamlessly.
+Read-only `_config.sh` commands are auto-allowed.
 
-## Path resolution + collision detection
+### Phase B — setup (only when missing)
 
-The agent slug-matches the user's CWD doc against existing remote files via `find-remote.sh`:
+Runs on main thread (not subagent) — auto-mode classifier accepts writes happening in direct response to in-transcript `AskUserQuestion` answers.
 
-| Find result | Behavior |
-|---|---|
-| **0 hits** | New publish at the default path: `<doc-type>/<YYYY-MM-DD>/<slug>.{md,html}` (doc-type folders configurable via `default_folders`) |
-| **1 hit** | Surface the match: "Found `<path>`. Overwrite? (Y/n, or type a new path to publish as a separate doc)" |
-| **2+ hits** | List all matches; user picks one (= overwrite) or types a new path (= new publish) |
+1. `gh auth status`. Unauthenticated → surface "run `gh auth login` and re-trigger publish", STOP.
+2. `AskUserQuestion`: "Publish into an existing GitHub repo, or create a new one?" — options `Use existing`, `Create new`.
 
-The user can always override the default path with any custom folder tree (e.g., `clients/acme/<slug>.{md,html}`).
+**Existing:**
 
-## Update mechanics (informational)
+3. Pre-resolve `OWNER=$(gh api user --jq .login)` for the default suggestion.
+4. `AskUserQuestion`: "Which repo to publish into?" — **options (must provide ≥2):** `Use <OWNER>/ai-docs (Recommended)`, `Different owner/repo`. The auto-added `Other` lets the user type a fully-custom `<owner>/<repo>`. Parse the resulting `<owner>/<repo>` from whichever option/text the user selected.
+5. `gh api "repos/<owner>/<repo>" --jq '.full_name'`. Nonzero → "Can't see `<owner>/<repo>` — check name + gh permissions", STOP.
+6. `IS_PRIVATE=$(gh api "repos/<owner>/<repo>" --jq '.private')`. `true` → `private`, `false` → `public`.
+7. `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/init-existing.sh --owner <owner> --repo <repo> --visibility <vis>`.
 
-The publisher uses GitHub's Contents API (`gh api repos/.../contents/<path>` with `-X PUT`). The same `publish.sh` script handles both create and update — it auto-detects via the SHA of the existing file (no SHA = create; SHA present = update). Updates produce the same live URL as the original publish, with a fresh deploy after ~1 min.
+**Create:**
 
-## Iteration tip
+3. `AskUserQuestion`: "Repo name?" — **options (must provide ≥2):** `Use default 'ai-docs' (Recommended)`, `Use 'docs'`. Auto-added `Other` lets the user type a fully-custom name.
+4. `AskUserQuestion`: "Visibility? Public is free; private requires a paid GitHub plan." — options `Public`, `Private`.
+5. `OWNER=$(gh api user --jq .login)`.
+6. `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/setup-wizard.sh --owner "$OWNER" --repo "$REPO" --visibility "$VIS"`. Wizard nonzero (paid-plan failure) → surface verbatim, STOP. No auto-retry.
 
-Updating the published version of a doc? Either accept the prompt to overwrite the existing path, or republish to a new path (different date subfolder or slug) to keep both versions live.
-
-## Dispatch
-
-Invoke the `ai-docs-publisher` agent (defined at `agents/ai-docs-publisher.md` within this plugin) with the user's brief and `MODE=publish`. Do NOT run `gh api` directly from the main agent.
-
-Use the Task tool, like:
+### Phase C — STAGE=propose
 
 ```
-description: "Publish ai-docs document: <slug>"
+description: "Propose publish: <slug>"
 subagent_type: "ai-docs:ai-docs-publisher"
 prompt: |
   MODE: publish
+  STAGE: propose
   SRC_FILES: ./<slug>.md, ./<slug>.html
-  DEST_PATH: <user-supplied path, if any>   # optional
+  [DEST_PATH: <user-supplied, WITHOUT extension>]
 ```
 
-If the user asks to publish to a custom path, include it as `DEST_PATH`. Otherwise omit and let the agent compute the default.
+Parse response:
+- **`Proposal:`** → extract `visibility`, `dest`, `url`, `collision`, `stale_paths`, `needs_confirm`. Phase D.
+- **`## Missing Inputs`** → collect missing values via `AskUserQuestion`, re-dispatch.
+- **`Refusal:`** → surface verbatim, STOP. No auto-retry.
 
-## After the agent returns
+### Phase D — confirm gates
 
-The agent's final message tells you which path you're on. Use the **success-shape opener** as your discriminator:
+Treat `needs_confirm` as a **comma-separated set**. Fire EVERY applicable gate (order doesn't matter); each Yes sets one token in the Phase E dispatch. Skip Phase D only when `needs_confirm: none`.
 
-**Success path** — agent's message starts with `Published: <live-url> ...`. Surface verbatim to the user; the deploy-delay note primes them for the eventual page-load. You're done.
+- `public` in set → `AskUserQuestion`: "Publishing to PUBLIC repo `<repo>`. Doc will be world-readable at `<url>`. Confirm?" — options `Yes, publish public`, `No, cancel`. Yes → `PUBLIC_CONFIRMED=yes`. No → "Publish cancelled.", STOP.
+- `overwrite` in set → `AskUserQuestion`: "Found `<collision-paths>`. Overwrite?" — options `Yes, overwrite`, `No, different path`, `Cancel`.
+  - Yes → `OVERWRITE_CONFIRMED=yes`.
+  - Different path → `AskUserQuestion`: "New path?" — **options (must provide ≥2):** `Use <doc-type>/<today>/<slug> (Recommended new-date subfolder)`, `Use clients/<slug>`. Auto-added `Other` lets the user type a fully-custom path. Update `DEST_PATH`, re-dispatch Phase C.
+  - Cancel → "Publish cancelled.", STOP.
 
-**Anything else** — the agent paused mid-job. Common causes: the user declined a Bash call, refused an overwrite confirmation, asked to publish outside the configured repo, or `gh auth status` failed. The agent's message will say plainly what happened and ask a short concrete question. **Surface the agent's message verbatim and STOP — do not redispatch the agent.** Do NOT auto-retry — the user already paused or refused, and re-attempting will just repeat the same prompt.
+### Phase E — STAGE=commit
 
-Wait for the user's NEXT message before doing anything else. Once they reply with new guidance ("yes, overwrite", "use a different path", "publish to alice/ai-docs instead"), dispatch a **fresh** Task to `ai-docs:ai-docs-publisher` with their guidance folded into the prompt.
+```
+description: "Commit publish: <slug>"
+subagent_type: "ai-docs:ai-docs-publisher"
+prompt: |
+  MODE: publish
+  STAGE: commit
+  SRC_FILES: ./<slug>.md, ./<slug>.html
+  DEST_PATH: <dest, WITHOUT extension>
+  [PUBLIC_CONFIRMED: yes]
+  [OVERWRITE_CONFIRMED: yes]
+```
 
-## Visibility
+`Published: <url> ...` → surface verbatim. If Phase C's Proposal reported `stale_paths != none`, append one informational line after the success message:
 
-The setup wizard asks the user to pick **public** (default, free) or **private** (requires a paid GitHub plan — Pro / Team / Enterprise — for Pages to serve). The chosen value is persisted in `config.json` as the `visibility` field. For existing-repo setup, the agent detects the repo's actual visibility via `gh api repos/<owner>/<repo> --jq .private` and persists that.
+> Note: legacy copies still served at `<stale-path-1>`, `<stale-path-2>`. Run `/ai-docs:unpublish <slug>` to clean them up.
 
-If the user picks private on a free plan, `setup-wizard.sh` surfaces a clear failure: "private Pages requires a paid GitHub plan". The agent stops and waits for the user to either upgrade or re-run setup as public — it does NOT auto-retry.
+Done.
 
-## Public-publish warning
+`## Missing Inputs` → collect + re-dispatch.
+`Refusal:` → surface, STOP.
 
-Every publish to a `public` repo triggers a mandatory blocking confirmation **before** the `publish.sh` call: the agent surfaces the live URL and the world-readable implication, and waits for `yes`. Anything other than `yes` aborts the publish. Private repos skip this prompt entirely. The behavior is unconditional — there is no per-repo or per-session opt-out, since the cost of an accidental public publish is high and irreversible relative to the friction of one extra prompt.
+## Multi-doc batching
+
+When the user picks multiple slugs in one publish run:
+
+1. **Phase C (propose) MAY run in parallel** across slugs — propose is read-only (`_config.sh read` + `find-remote.sh`), no PATCH-ref race.
+2. **Phase D (gates) SHOULD combine across slugs when the gate shape is identical** (same `needs_confirm` set + same repo). One AskUserQuestion covers both: e.g. `"Publishing to PUBLIC repo X. iterm2 + claude-overview will be world-readable at <url1>, <url2>. Confirm?"`. Cuts user prompts in half.
+3. **Phase E (commit) MUST run sequentially**, one slug fully complete before the next dispatches. Parallel commits race on `PATCH refs/heads/<branch>` and trigger 422 retries (publish.sh's internal retry-once may exhaust in this case). Sequential = deterministic + no retries.
+4. Surface each `Published:` line as it returns; append the per-slug `stale_paths` note immediately after that slug's success line.
+
+## Path semantics
+
+`DEST_PATH` is WITHOUT extension. Files = `<DEST_PATH>.md` + `<DEST_PATH>.html`. Example: `DEST_PATH=decks/2026-05-11/iterm2` → `decks/2026-05-11/iterm2.{md,html}`. Do NOT append the slug to a directory-style path.
 
 ## Adapter
 
-The skill defers to `skills/publish/adapters/github-pages.md` for the operation contract (`init`, `publish`, `delete`, `find`, `status`). v1 ships only the GitHub Pages adapter; future adapters (Netlify, Cloudflare Pages) plug in by satisfying the same contract.
+Defers to `skills/publish/adapters/github-pages.md` for the operation contract (`init`, `publish`, `delete`, `find`, `status`). v1 = GitHub Pages only.
 
 ## What this skill must NOT do
 
-- Never call `gh api` directly from the main agent — dispatch the publisher.
-- Never write to a repo other than the user's configured one.
-- Never auto-overwrite an existing published doc without asking — collision detection is mandatory.
-- Never include secrets, API keys, or unpublished data in the docs being published (the publisher won't redact for you; the `create` skill is the right place to keep secrets out).
+- Never run `publish.sh` / `delete.sh` from main — dispatch the subagent.
+- Never write to a non-configured repo.
+- Never re-dispatch the subagent after a `Refusal:` without surfacing first.
+- Never auto-fill `PUBLIC_CONFIRMED` / `OVERWRITE_CONFIRMED` without the user's explicit `Yes`.

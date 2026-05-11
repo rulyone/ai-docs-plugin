@@ -5,11 +5,9 @@ description: Use when the user asks to unpublish, delete, remove, take down, ret
 
 # unpublish
 
-Drop a previously published `.md` + `.html` pair from the user's configured GitHub Pages repo. The URL 404s after the next Pages build (1–3 min); git history preserves the file, so it's recoverable from `git log`.
+Drop a previously published `.md` + `.html` pair from the user's configured GitHub Pages repo. URL 404s after the next Pages build (1–3 min); git history preserves the file (recoverable via `git log`). The orchestrator (this skill body, running in the main thread) owns the mandatory confirmation prompt; the publisher subagent only executes one staged step per dispatch. See the `ai-docs:askuser-protocol` skill for the orchestrator/subagent boundary.
 
 ## When to fire
-
-Trigger on requests to take a published doc down:
 
 **Should trigger:**
 - "unpublish q2"
@@ -20,67 +18,78 @@ Trigger on requests to take a published doc down:
 - "/ai-docs:unpublish q2"
 
 **Should NOT trigger:**
-- "delete this file" (CWD-local, no slug context) → ambiguous; ask before assuming the user means a published doc
-- "delete the deck" when no version was ever published → falls through to a friendly "no published doc matching `<slug>`" from the agent
+- "delete this file" (CWD-local, no slug context) → ambiguous; ask before assuming
+- "delete the deck" when no version was ever published → falls through to "no published doc matching" Refusal from the subagent
 - "publish q2" / "republish q2" → `publish` skill
 - "summarize this URL" → `read` skill
 
 ## Repo boundary
 
-This skill deletes ONLY from the user's configured repo (`~/.config/ai-docs/config.json` for user-scope installs, `<project>/.ai-docs/config.json` for project-scope). Cross-author deletion is impossible by design — the agent refuses any request to delete from a repo other than the configured one. To change the target repo, edit the config or remove it and re-trigger setup.
+Deletes ONLY from the configured repo (`~/.config/ai-docs/config.json` user-scope or `<proj>/.ai-docs/config.json` project-scope via walk-up marker). Cross-author deletion is impossible.
 
 ## Mandatory confirmation (Cardinal Rule)
 
-Deletion is destructive. The agent ALWAYS asks the user before invoking `delete.sh`, even when the slug match is unambiguous (one `.md` + one `.html`). The user's "yes" is the gate; without it, the agent stops and surfaces a pause message. Re-dispatching the agent without an explicit yes is a contract violation — see "After the agent returns" below.
+Deletion is destructive. The orchestrator ALWAYS asks the user via `AskUserQuestion` before dispatching `STAGE=commit`. The user's explicit "Yes" becomes `SLUG_CONFIRMED=yes` in the commit dispatch. Without it, the subagent refuses.
 
-## Slug → path resolution
+## Orchestration (main thread)
 
-The agent slug-matches against existing remote files via `find-remote.sh` (the same machinery `publish` uses for collision detection):
+### Phase A — propose
 
-| Find result | Behavior |
-|---|---|
-| **0 hits** | No published doc matching `<slug>`. Agent surfaces this and stops — no destructive action to confirm. |
-| **1 or 2 hits** | Typical: the `.md` + `.html` pair. Agent captures the paths, asks the confirmation prompt, and on `yes` deletes both in ONE atomic commit. |
-| **3+ hits** | Ambiguous (e.g. multiple date subfolders contain a `<slug>`). Agent lists the paths and asks the user to pick which to delete. |
-
-## Atomicity
-
-`delete.sh` uses GitHub's Git Trees API to bundle every captured `--target <path>:<sha>` into a single commit. One commit → one Pages build → one 404 timing window. A `.md` + `.html` pair never produces a half-state where the markdown is gone but the HTML still resolves.
-
-## CWD removal opt-in
-
-After a successful delete, the agent asks: "Also remove `./<slug>.{md,html}` from CWD? (y/N)". Default is **No** — local copies are preserved unless the user explicitly opts in. This is the only place this skill touches the user's filesystem.
-
-## Dispatch
-
-Invoke the `ai-docs-publisher` agent (defined at `agents/ai-docs-publisher.md` within this plugin) with the user's brief and `MODE=delete`. Do NOT run `gh api` directly from the main agent.
-
-Use the Task tool, like:
+Dispatch the publisher subagent at `STAGE=propose`:
 
 ```
-description: "Unpublish ai-docs document: <slug>"
+description: "Propose unpublish: <slug>"
 subagent_type: "ai-docs:ai-docs-publisher"
 prompt: |
   MODE: delete
+  STAGE: propose
   SLUG: <slug>
 ```
 
-The slug is what the user named in their request ("unpublish q2" → `SLUG: q2`). If the user gave a fuller path or URL, derive the slug from the basename (strip directory and `.md`/`.html` extension).
+`SLUG` = what the user named (`/ai-docs:unpublish q2` → `q2`). For full-path or URL inputs, derive from basename (strip dir + extension).
 
-## After the agent returns
+Parse the response:
 
-The agent's final message tells you which path you're on. Use the **success-shape opener** as your discriminator:
+- **`Proposal:` block** — extract `paths`, `needs_confirm`. Continue to Phase B.
+- **`Refusal: no published doc matching ...`** — surface verbatim and STOP.
+- **`## Missing Inputs` (Blocker Report)** — e.g. `slug-disambiguation` when 3+ hits exist. The Blocker lists the matching paths. Use `AskUserQuestion` to pick one — **options (must provide ≥2):** present up to 4 of the matching paths as the option labels (one path per option). Use the picked path's basename (stripped of dir + extension) as the refined `SLUG` for the re-dispatch. If more than 4 paths match, list extras in the question text and let the user pick `Other` to type a specific slug.
+- **Any other `Refusal:`** — surface verbatim and STOP.
 
-**Success path** — agent's message starts with `Unpublished: <paths>. URL 404 in 1–3 min after next Pages build. CWD copies <preserved|removed>.` Surface verbatim to the user; the deploy-delay note primes them for the eventual 404. You're done.
+### Phase B — confirm (always)
 
-**Anything else** — the agent paused mid-job. Common causes: the user said "no" at the confirmation prompt, no published doc matched the slug, the user declined a Bash call, the agent surfaced an ambiguity for the user to resolve, or `gh auth status` failed. The agent's message will say plainly what happened and ask a short concrete question. **Surface the agent's message verbatim and STOP — do not redispatch the agent.** Especially: never re-dispatch with a synthesized "yes" — the user's confirmation must come from the user, not from the orchestrator inferring intent.
+`AskUserQuestion`: "Delete `<paths>` from your published repo? URL will 404 in 1–3 min after the next Pages build. Git history preserves the file." — options `Yes, delete`, `Cancel`.
 
-Wait for the user's NEXT message before doing anything else. Once they reply with new guidance ("yes, delete both", "use the 2026-01 version", "actually keep it"), dispatch a **fresh** Task to `ai-docs:ai-docs-publisher` with their guidance folded into the prompt.
+- Yes → `SLUG_CONFIRMED=yes`. Continue to Phase C.
+- Cancel → surface "Unpublish cancelled." and STOP.
+
+### Phase C — commit
+
+```
+description: "Commit unpublish: <slug>"
+subagent_type: "ai-docs:ai-docs-publisher"
+prompt: |
+  MODE: delete
+  STAGE: commit
+  SLUG: <slug>
+  SLUG_CONFIRMED: yes
+```
+
+Subagent returns `Unpublished: <paths>. URL 404 in 1–3 min after next Pages build.` Surface verbatim.
+
+`## Missing Inputs` → collect + re-dispatch.
+`Refusal:` → surface + STOP.
+
+### Phase D — CWD cleanup (post-delete)
+
+`AskUserQuestion`: "Also remove `./<slug>.md` and `./<slug>.html` from CWD?" — options `Remove`, `Keep`. Default `Keep`.
+
+- Remove → main thread runs `rm` via Bash on the two files (only if they exist). Surface `Local copies removed.`.
+- Keep → surface `Local copies preserved.`.
 
 ## What this skill must NOT do
 
-- Never call `gh api` (or `delete.sh`) directly from the main agent — dispatch the publisher.
-- Never delete from a repo other than the user's configured one.
-- Never proceed past the confirmation prompt without an explicit user "yes" — the agent's pause is the contract.
-- Never split a `.md`+`.html` pair into separate `delete.sh` calls — bundling via `--target` is the atomicity guarantee.
-- Never `rm` local CWD files unless the user opts in at the post-delete prompt (default is No).
+- Never call `gh api` / `delete.sh` from main — dispatch the subagent.
+- Never delete from a repo other than the configured one.
+- Never proceed past Phase B without an explicit user "Yes" (which becomes `SLUG_CONFIRMED=yes`).
+- Never split a `.md`+`.html` pair into separate `delete.sh` calls — bundling is the atomicity guarantee, handled inside the subagent's `STAGE=commit`.
+- Never `rm` local CWD files unless the user opted in at Phase D.

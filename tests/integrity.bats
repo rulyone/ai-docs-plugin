@@ -307,6 +307,67 @@ declared_agent_skill_refs() {
   fi
 }
 
+@test "ai-docs-publisher prompt declares STAGE-based input contract" {
+  # Why: F refactor moved user interaction to the skill main thread. The
+  # publisher subagent now accepts STAGE=propose|commit and refuses to
+  # commit destructive ops without explicit confirmation tokens
+  # (PUBLIC_CONFIRMED, OVERWRITE_CONFIRMED, SLUG_CONFIRMED). A revert that
+  # drops STAGE would silently re-engage the old multi-dispatch UI flow
+  # and re-open the auto-mode-classifier denial we hit on the previous
+  # subagent-owns-config-write design.
+  #
+  # Also pins the multi-value `needs_confirm` shape and the `stale_paths`
+  # output line, both added so the orchestrator can fire combined gates
+  # (public+overwrite) and surface legacy nested-path orphans without
+  # improvising contract semantics in main.
+  local agent="$REPO_ROOT/agents/ai-docs-publisher.md"
+  [ -f "$agent" ] || skip "publisher agent not present"
+
+  local missing=""
+  for token in "STAGE" "propose" "commit" "PUBLIC_CONFIRMED" "SLUG_CONFIRMED" "Blocker" "stale_paths" "comma-separated"; do
+    if ! grep -qF "$token" "$agent"; then
+      missing="$missing $token"
+    fi
+  done
+  if [ -n "$missing" ]; then
+    echo "publisher prompt missing required STAGE-contract tokens:$missing" >&2
+    return 1
+  fi
+}
+
+@test "skills/askuser-protocol/SKILL.md exists, defines Blocker Report, and is preloaded by every agent" {
+  # Why: canonical orchestrator/subagent boundary rule lives in one
+  # skill, preloaded into every subagent via `skills:` frontmatter
+  # (the same mechanism the builder uses for ai-docs:mermaid).
+  # Removing this skill or dropping the preload would orphan agent
+  # references and re-open the AskUserQuestion-in-subagent failure mode.
+  local rule="$REPO_ROOT/skills/askuser-protocol/SKILL.md"
+  [ -f "$rule" ] || { echo "missing $rule" >&2; return 1; }
+  grep -qF "Blocker Report" "$rule" || { echo "askuser-protocol must define Blocker Report" >&2; return 1; }
+  grep -qF "AskUserQuestion" "$rule" || { echo "askuser-protocol must mention AskUserQuestion" >&2; return 1; }
+  grep -qE "^user-invocable:[[:space:]]*false" "$rule" || { echo "askuser-protocol must be user-invocable: false" >&2; return 1; }
+
+  # Every agent in agents/ must preload it.
+  local missing=""
+  for agent in "$REPO_ROOT"/agents/*.md; do
+    [ -f "$agent" ] || continue
+    local name
+    name="$(basename "$agent" .md)"
+    if ! awk '
+      BEGIN { c=0 }
+      /^---$/ { c++; if (c==2) exit; next }
+      c==1 && /ai-docs:askuser-protocol/ { found=1 }
+      END { exit (found ? 0 : 1) }
+    ' "$agent"; then
+      missing="$missing $name"
+    fi
+  done
+  if [ -n "$missing" ]; then
+    echo "agents missing 'ai-docs:askuser-protocol' in skills: frontmatter:$missing" >&2
+    return 1
+  fi
+}
+
 @test "report.html template substitutes pandoc's \$header-includes\$ variable" {
   # Why: build-pandoc.sh passes --include-in-header=<tmp> with the inlined
   # report.css. Pandoc populates the $header-includes$ template variable

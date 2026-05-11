@@ -80,3 +80,53 @@ teardown() { teardown_tmp_test_dir; }
   test -f "$PROJECT/.gitignore"
   grep -q '^\.ai-docs/$' "$PROJECT/.gitignore"
 }
+
+@test "walk-up: .ai-docs/ at CWD root returns project-scope under user-scope install" {
+  export HOME="$TMP_TEST_DIR/fake-home"
+  mkdir -p "$HOME"
+  PROJECT="$TMP_TEST_DIR/walkup-cwd"
+  mkdir -p "$PROJECT/.ai-docs"
+  cd "$PROJECT"
+  export CLAUDE_PLUGIN_ROOT="$HOME/.claude/plugins/ai-docs"
+  run "$SCRIPT" path
+  [ "$status" -eq 0 ]
+  [ "$output" = "$PROJECT/.ai-docs/config.json" ]
+}
+
+@test "walk-up: .ai-docs/ in ancestor returns project-scope from subdir" {
+  export HOME="$TMP_TEST_DIR/fake-home"
+  mkdir -p "$HOME"
+  PROJECT="$TMP_TEST_DIR/walkup-sub"
+  mkdir -p "$PROJECT/.ai-docs"
+  mkdir -p "$PROJECT/src/sub"
+  cd "$PROJECT/src/sub"
+  export CLAUDE_PLUGIN_ROOT="$HOME/.claude/plugins/ai-docs"
+  run "$SCRIPT" path
+  [ "$status" -eq 0 ]
+  [ "$output" = "$PROJECT/.ai-docs/config.json" ]
+}
+
+@test "walk-up: no .ai-docs/ marker falls back to user-scope" {
+  export HOME="$TMP_TEST_DIR/fake-home"
+  mkdir -p "$HOME"
+  mkdir -p "$TMP_TEST_DIR/no-marker"
+  cd "$TMP_TEST_DIR/no-marker"
+  export CLAUDE_PLUGIN_ROOT="$HOME/.claude/plugins/ai-docs"
+  run "$SCRIPT" path
+  [ "$status" -eq 0 ]
+  [ "$output" = "$HOME/.config/ai-docs/config.json" ]
+}
+
+@test "walk-up: project marker config overrides user-scope config on read" {
+  export HOME="$TMP_TEST_DIR/fake-home"
+  mkdir -p "$HOME/.config/ai-docs"
+  echo '{"repo":"user/default"}' > "$HOME/.config/ai-docs/config.json"
+  PROJECT="$TMP_TEST_DIR/walkup-override"
+  mkdir -p "$PROJECT/.ai-docs"
+  echo '{"repo":"proj/specific"}' > "$PROJECT/.ai-docs/config.json"
+  cd "$PROJECT"
+  export CLAUDE_PLUGIN_ROOT="$HOME/.claude/plugins/ai-docs"
+  run "$SCRIPT" read
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"repo":"proj/specific"'* ]]
+}
