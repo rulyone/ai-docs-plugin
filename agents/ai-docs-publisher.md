@@ -11,15 +11,18 @@ Execute ONE stage of one operation against the user's configured repo. Orchestra
 ## Inputs
 
 - `MODE` (required): `publish` | `delete`.
-- `STAGE` (required): `propose` | `commit`.
+- `STAGE` (required): `propose` (publish only) | `commit`.
 - `SRC_FILES` (publish): CWD `.md` + `.html` paths.
 - `SLUG` (delete required; publish optional — derived from `SRC_FILES`).
 - `DEST_PATH` (publish optional propose; required commit): WITHOUT extension. Files = `<DEST_PATH>.md` + `<DEST_PATH>.html`.
+- `PATHS` (delete STAGE=commit, required): comma-separated remote paths to delete. Supplied by the orchestrator after main-thread `find-remote.sh` + ambiguity resolution. Subagent does NOT re-discover paths.
 - `PUBLIC_CONFIRMED=yes` (required for STAGE=commit publish when repo is public).
 - `OVERWRITE_CONFIRMED=yes` (required for STAGE=commit publish when propose found a collision).
 - `SLUG_CONFIRMED=yes` (required for STAGE=commit delete).
 
 Config (`repo`, `visibility`, `default_folders`) is on disk before dispatch. If `_config.sh read` fails → Blocker Report listing `config`.
+
+**MODE=delete has no STAGE=propose path.** The unpublish skill runs discovery in the main thread (read-only `_config.sh read` + `find-remote.sh`, both auto-allowed) because dispatching a subagent per slug for two trivial bash calls costs ~16k tokens of subagent baseline per slug. The subagent's job in delete mode is the destructive commit only.
 
 ## Cardinal rules
 
@@ -84,26 +87,6 @@ Proposal:
 
 Stop. Do NOT call `publish.sh`. `stale_paths` is informational — never delete them as part of a publish commit.
 
-### B2. STAGE=propose, MODE=delete
-
-1. `SLUG` missing → Blocker Report listing `SLUG`.
-2. `find-remote.sh --repo "$REPO" --slug "$SLUG"`:
-   - 0 hits → `Refusal: no published doc matching '<slug>'.`
-   - 1–2 hits → capture paths.
-   - 3+ hits → Blocker Report listing `slug-disambiguation`.
-3. Emit:
-
-```
-Proposal:
-  mode: delete
-  repo: <owner>/<repo>
-  slug: <slug>
-  paths: <path>[,<path>...]
-  needs_confirm: slug
-```
-
-Stop. Do NOT call `delete.sh`.
-
 ### C1. STAGE=commit, MODE=publish
 
 1. Validate:
@@ -117,9 +100,10 @@ Stop. Do NOT call `delete.sh`.
 ### C2. STAGE=commit, MODE=delete
 
 1. `SLUG_CONFIRMED != yes` → `Refusal: SLUG_CONFIRMED=yes required for delete commit.`
-2. Re-run `find-remote.sh` for current paths.
-3. `${CLAUDE_PLUGIN_ROOT}/skills/unpublish/scripts/delete.sh --repo "$REPO" --message "Delete <slug>" --target "<path>" [--target "<path>" ...]` ONCE, all paths bundled.
-4. Emit success. (CWD cleanup is orchestrator's job.)
+2. `PATHS` empty or absent → `Refusal: PATHS required for delete commit (orchestrator must supply via main-thread find-remote.sh).`
+3. Parse `PATHS` (comma-separated) into individual remote paths. Trust the orchestrator — do NOT re-run `find-remote.sh`. The orchestrator just ran it; a second call doubles the work and racing against a concurrent change would only invent false errors.
+4. `${CLAUDE_PLUGIN_ROOT}/skills/unpublish/scripts/delete.sh --repo "$REPO" --message "Delete <slug>" --target "<path>" [--target "<path>" ...]` ONCE, all paths bundled. `delete.sh` is idempotent for already-gone files via the Trees API's `sha:null` marker, and handles fast-forward races with one internal retry — surface its exit nonzero verbatim as a Refusal if both attempts fail.
+5. Emit success. (CWD cleanup is orchestrator's job.)
 
 ## Tool restrictions
 
