@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -194,6 +194,40 @@ describe("ai-docs-publisher agent (real SDK, all Bash denied)", () => {
     const sandbox = mkdtempSync(join(tmpdir(), "ai-docs-eval-pubP4-"));
     const stubBin = mkdtempSync(join(tmpdir(), "ai-docs-eval-pubP4-bin-"));
 
+    // Hermetic config: `_config.sh` resolves the config path from
+    // $CLAUDE_PLUGIN_ROOT — project-scope when the root contains
+    // `/.claude/plugins/`, user-scope (~/.config/ai-docs/config.json)
+    // otherwise. The eval loads the plugin from REPO_ROOT, which hits the
+    // user-scope fallback — so without isolation the agent reads (or refuses
+    // to read) the developer's real ~/.config/ai-docs/config.json, making
+    // the test non-deterministic on machines where that file is empty or
+    // points to a repo this stub doesn't recognise.
+    //
+    // Solution: override the per-subprocess CLAUDE_PLUGIN_ROOT to a path
+    // shaped like `<fakeProject>/.claude/plugins/ai-docs`. _config.sh then
+    // resolves config to `<fakeProject>/.ai-docs/config.json`. The agent
+    // prompt's literal `${CLAUDE_PLUGIN_ROOT}` references are already
+    // substituted by the SDK (to REPO_ROOT) before the prompt is sent, so
+    // overriding the env var only affects script path-resolution inside
+    // _config.sh — not where the agent looks for scripts.
+    const fakeProject = mkdtempSync(join(tmpdir(), "ai-docs-eval-pubP4-proj-"));
+    const fakePluginRoot = join(fakeProject, ".claude", "plugins", "ai-docs");
+    const configDir = join(fakeProject, ".ai-docs");
+    mkdirSync(configDir, { recursive: true });
+    writeFileSync(
+      join(configDir, "config.json"),
+      JSON.stringify(
+        {
+          provider: "github-pages",
+          repo: "alice/ai-docs-test",
+          visibility: "public",
+          default_folders: { deck: "decks", report: "reports", general: "docs" },
+        },
+        null,
+        2,
+      ),
+    );
+
     // Stub gh: only `gh api repos/.../git/trees/HEAD?recursive=1` is honored.
     // Anything else exits 1 — surfaces as a stub-not-implemented error in
     // the agent's tool_result. The canned tree includes one matching pair
@@ -237,9 +271,14 @@ describe("ai-docs-publisher agent (real SDK, all Bash denied)", () => {
         extraOptions: {
           maxTurns: 15,
           // Prepend stub bin to PATH so `gh` resolves to the stub. The SDK
-          // merges this into the spawned tool subprocess env.
+          // merges this into the spawned tool subprocess env. Override
+          // CLAUDE_PLUGIN_ROOT so _config.sh resolves to our hermetic
+          // <fakeProject>/.ai-docs/config.json, not the developer's
+          // ~/.config/ai-docs/config.json. HOME stays real — overriding
+          // it breaks Claude SDK auth on macOS (Keychain-backed).
           env: {
             ...process.env,
+            CLAUDE_PLUGIN_ROOT: fakePluginRoot,
             PATH: `${stubBin}:${process.env.PATH ?? ""}`,
           } as Record<string, string>,
         },
@@ -280,6 +319,7 @@ describe("ai-docs-publisher agent (real SDK, all Bash denied)", () => {
     } finally {
       rmSync(sandbox, { recursive: true, force: true });
       rmSync(stubBin, { recursive: true, force: true });
+      rmSync(fakeProject, { recursive: true, force: true });
     }
   });
 });
