@@ -50,6 +50,20 @@ slides/presentation/deck → `deck`. report/postmortem/brief/article → `report
 
 Short kebab-case from BRIEF. Vague brief → propose + confirm.
 
+**Collision check (creation only).** Before Step 4, run `ls "./$SLUG.md" "./$SLUG.html" 2>/dev/null`. If either file exists, STOP with a Blocker Report — the user must explicitly approve overwriting before any `cp`/`Write` happens:
+
+```
+## Missing Inputs
+
+| Parameter | Type | Expected Values | Rationale |
+|-----------|------|-----------------|-----------|
+| OVERWRITE_OK | bool | `true` or `false` | `./<slug>.md` and/or `./<slug>.html` already exist in CWD. Creation would silently clobber prior content. User must confirm overwrite, or re-dispatch with a different slug. |
+
+**Blocker**: Cannot proceed without the above. Re-delegate with `OVERWRITE_OK=true` in BRIEF, or with a different slug.
+```
+
+NEVER `cp` template files over an existing `<slug>.{md,html}` and NEVER `Write` over them without `OVERWRITE_OK=true` injected via the orchestrator. The iteration path (Step 0) is the only sanctioned way to modify existing files.
+
 ### Step 4 — Draft `.md` ONLY (not `.html`)
 
 - Deck → copy `${CLAUDE_PLUGIN_ROOT}/skills/create/templates/deck.md` to `./<slug>.md`, Edit to fill in slides.

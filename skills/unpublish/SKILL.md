@@ -37,9 +37,9 @@ ALWAYS fire `AskUserQuestion` confirm before `delete.sh`. No "Yes" at Phase B �
 1. `REPO=$(${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/_config.sh read | jq -r '.repo')`. Empty or nonzero → "Run `/ai-docs:publish` once to set up your repo, then re-try unpublish.", STOP.
 2. For each named slug: `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/find-remote.sh --repo "$REPO" --slug "<slug>"`. Multi-slug: parallel Bash tool calls in one turn.
 3. Classify each slug's `path<TAB>sha` lines:
-   - **0 hits** → `not-published`; surface "no published doc matching `<slug>`" and skip.
-   - **1–2 hits, basenames all `<slug>.md` and/or `<slug>.html` in a single dir** → `clear`; record paths.
-   - **3+ hits OR hits spanning multiple dirs** → `ambiguous`; group by dirname into path-pair candidates.
+   - **0 hits** → `not-published`; surface "no published doc matching `<slug>`" and skip. NEVER infer an alternative slug, NEVER reinterpret the request as a creation/edit task.
+   - **1–2 hits, all basenames exactly `<slug>.md` and/or `<slug>.html` in a single dir** → `clear`; record paths.
+   - **Anything else** (3+ hits, multi-dir hits, OR basenames don't exactly match `<slug>.{md,html}` e.g. `<slug>-foo.md` returned) → `ambiguous`; group by dirname into path-pair candidates and require `AskUserQuestion` at step 4. NEVER silently proceed.
 4. For each `ambiguous` slug, fire `AskUserQuestion`: "`<slug>` has N published locations. Which to delete?" — **options (≥2):** one per candidate path-pair (label = dirname), plus `Both` (if 2 candidates) or `All` (if 3+). Record selection.
 5. Emit Phase A summary:
 
@@ -109,3 +109,5 @@ Slugs marked `not-published` in Phase A are NEVER cleanup candidates (locals may
 - Never proceed past Phase B without an explicit user "Yes".
 - Never split paths across multiple `delete.sh` calls — bundle every slug's every path into ONE call (atomicity + race-free).
 - Never `rm` local CWD files unless the user opted in at Phase D.
+- Never dispatch a subagent (no `Task` tool). Unpublish is main-thread only.
+- Never invoke the `create` skill or `ai-docs-builder` agent. If no published doc matches the slug, STOP and surface `not-published`. The user said "unpublish" — do not reinterpret that as a creation, edit, or any other operation.
