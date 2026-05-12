@@ -88,7 +88,15 @@ For each user-named slug. Multi-slug: issue Steps 1 and 4 as parallel Bash tool 
 
 Iterate the union of `needs_confirm` sets across all slugs. Combine slugs into one `AskUserQuestion` per gate when their gate shape matches.
 
-- **`public` gate** → one prompt listing every public URL: "Publishing to PUBLIC repo `<repo>`. N doc(s) will be world-readable at: `<url1>`, `<url2>`, … Confirm?" — options `Yes, publish all N public`, `No, cancel`. No → "Publish cancelled.", STOP.
+- **`public` gate** → one prompt listing every public URL. Build the URL list **deterministically via bash** before constructing the question — do NOT retype URLs from memory or by enumerating slugs in prose. The LLM-as-orchestrator slips on long enumerations and silently duplicates entries; running a shell loop ensures the prompt body matches the action that follows:
+
+  ```bash
+  URLS=$(for s in "${SLUGS[@]}"; do
+    printf -- '- https://<owner>.github.io/<repo>/%s.html\n' "${DEST_BY_SLUG[$s]}"
+  done)
+  ```
+
+  Then the `AskUserQuestion` body is `"Publishing to PUBLIC repo \`<repo>\`. N doc(s) will be world-readable at:\n${URLS}\nConfirm?"` — options `Yes, publish all N public`, `No, cancel`. No → "Publish cancelled.", STOP.
 - **`overwrite` gate** → one prompt listing every collision: "Found existing remote copies at `<paths>`. Overwrite?" — options `Yes, overwrite all`, `No, different paths`, `Cancel`.
   - Yes → mark every collided slug as overwrite-approved.
   - Different paths → for each collided slug, `AskUserQuestion`: "New path for `<slug>`?" — **options (must provide ≥2):** `Use <TYPE>/<today>/<slug> (Recommended new-date subfolder)`, `Use clients/<slug>`. Auto-added `Other` lets the user type a fully-custom path. Update that slug's `DEST_PATH`, re-run Phase C step 4–6 for it (find-remote may have changed).
@@ -96,33 +104,48 @@ Iterate the union of `needs_confirm` sets across all slugs. Combine slugs into o
 
 Cancel at any gate skips the entire batch — no partial publish.
 
-### Phase E — commit (per slug, sequential)
+### Phase E — commit (single bundled call)
 
-For each slug whose gates passed. **One slug at a time, await each before the next.** Parallel commits race on `PATCH refs/heads/<branch>` and trigger 422 retries; `publish.sh` has one internal retry but parallelism exhausts it.
+ALL slugs' pairs land in ONE `publish.sh` invocation. The Trees API accepts an arbitrary number of `--pair` entries; bundling them yields one commit, one Pages build, and one race-free PATCH for the whole batch.
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/publish.sh \
   --repo "$REPO" \
-  --message "<verb> <slug>" \
-  --pair "<slug>.md:<DEST_PATH>.md" \
-  --pair "<slug>.html:<DEST_PATH>.html"
+  --message "<message>" \
+  --pair "<slug1>.md:<DEST_PATH1>.md" --pair "<slug1>.html:<DEST_PATH1>.html" \
+  --pair "<slug2>.md:<DEST_PATH2>.md" --pair "<slug2>.html:<DEST_PATH2>.html" \
+  ...
 ```
 
-`<verb>` = `Add` (no collision = new) | `Update` (collision = overwrite). Both pairs in ONE call (bundling = atomicity guarantee).
+Commit message format depends on batch size and verb mix:
 
-Compute `URL=https://<owner>.github.io/<repo>/<DEST_PATH>.html`. Surface per slug as the commit returns:
+- N = 1, all-new: `Add <slug>`
+- N = 1, overwrite: `Update <slug>`
+- N > 1, all-new: `Add <N> docs: <slug1>, <slug2>, ...`
+- N > 1, all-overwrite: `Update <N> docs: <slug1>, <slug2>, ...`
+- N > 1, mixed: `Publish <N> docs: <slug1>, <slug2>, ...`
+
+Truncate the slug list at ~5 entries with `+<remaining> more` suffix if the message would exceed ~120 chars.
+
+`publish.sh` nonzero → surface stderr verbatim and STOP. The bundle is atomic: either every pair landed or none did, no partial state to clean up. Don't auto-retry; `publish.sh`'s internal one-shot retry already covers ref-race recovery.
+
+Surface ONE success block for the whole batch:
 
 ```
-Published: <URL> ([new]|[updated]) ([public]|[private]). Pages deploy: 1–3 min for first publish, ~1 min for updates.
+Published <N> doc(s) to <repo> ([public]|[private]). Pages deploy: 1–3 min for first publish, ~1 min for updates.
+- <slug1>: <URL1> ([new]|[updated])
+- <slug2>: <URL2> ([new]|[updated])
+...
 ```
 
-If that slug's Phase C found `stale_paths`, append one informational line immediately after:
+For N = 1, collapse to the single-line form: `Published: <URL> ([new]|[updated]) ([public]|[private]). Pages deploy: ...`
+
+If any slug's Phase C found `stale_paths`, append one informational line for that slug right after its bullet:
 
 ```
-Note: legacy copies still served at <stale-path-1>, <stale-path-2>. Run `/ai-docs:unpublish <slug>` to clean them up.
+- <slug>: <URL> [new]
+  Note: legacy copies still served at <stale-path-1>, <stale-path-2>. Run `/ai-docs:unpublish <slug>` to clean them up.
 ```
-
-`publish.sh` nonzero → surface the script's stderr verbatim and STOP the batch (don't proceed to remaining slugs). Don't auto-retry.
 
 ## Multi-doc batching summary
 
@@ -130,7 +153,7 @@ Note: legacy copies still served at <stale-path-1>, <stale-path-2>. Run `/ai-doc
 - **Phase B** — once (only if missing).
 - **Phase C** — parallel-OK; bash detection + `find-remote.sh` calls fan out across slugs in a single assistant turn.
 - **Phase D** — combine across slugs when gate shape matches. One prompt per gate, not per slug.
-- **Phase E** — **sequential, one slug at a time.** Never parallel.
+- **Phase E** — **one bundled `publish.sh` call** covering every slug's pairs. Not per-slug, not parallel.
 
 ## Path semantics
 
@@ -144,5 +167,6 @@ Defers to `skills/publish/adapters/github-pages.md` for the operation contract (
 
 - Never write to a non-configured repo.
 - Never auto-fill confirmation answers — every destructive gate needs an explicit user `Yes`.
-- Never run Phase E commits in parallel — the `PATCH refs/heads/<branch>` race produces spurious 422s.
+- Never split a publish bundle into multiple `publish.sh` calls — bundle every slug's every pair into ONE call (atomicity + race-free).
 - Never invoke `delete.sh` — that's `unpublish`'s job.
+- Never enumerate URLs from memory inside the confirmation prompt body — build the list with a shell loop and use that exact output.

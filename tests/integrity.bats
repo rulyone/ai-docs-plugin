@@ -310,16 +310,17 @@ declared_agent_skill_refs() {
 
 @test "publish/SKILL.md declares main-thread orchestration contract" {
   # Why: post-B3, the publisher subagent is gone. publish/SKILL.md drives
-  # every phase from main thread directly. The contract tokens documented
-  # here must remain present so a careless refactor doesn't silently
-  # reintroduce a subagent dispatch (which would re-impose the ~16k-per-
-  # dispatch baseline B3 removed) or drop the sequential-commit constraint
-  # that prevents the PATCH-ref race.
+  # every phase from main thread directly. After the batched-publish
+  # follow-up, Phase E lands every slug's pairs in ONE publish.sh call.
+  # The tokens pinned here are the load-bearing contract bits — a
+  # careless refactor that drops them would either silently reintroduce
+  # the per-slug subagent dispatch (~16k-per-dispatch tax B3 removed) or
+  # split the bundle back into N calls (re-opening the PATCH-ref race).
   local skill="$REPO_ROOT/skills/publish/SKILL.md"
   [ -f "$skill" ] || { echo "missing $skill" >&2; return 1; }
 
   local missing=""
-  for token in "main thread" "needs_confirm" "stale_paths" "sequential" "find-remote.sh"; do
+  for token in "main thread" "needs_confirm" "stale_paths" "bundled" "find-remote.sh"; do
     if ! grep -qF "$token" "$skill"; then
       missing="$missing $token"
     fi

@@ -19,17 +19,27 @@
 # prompts; users can still approve a one-off `script.sh 2>&1` interactively
 # without us widening the auto-approve rule.
 #
-# Why no "ask" carve-out for publish.sh / delete.sh / setup-wizard.sh:
-# After the F refactor, the skill orchestrator (publish/SKILL.md Phase D,
-# unpublish/SKILL.md Phase B, publish/SKILL.md Phase B for setup) collects
-# the user's explicit `Yes` via AskUserQuestion in the main thread BEFORE
-# the subagent dispatches the destructive script. The publisher subagent
-# refuses STAGE=commit without the matching `PUBLIC_CONFIRMED=yes` /
-# `OVERWRITE_CONFIRMED=yes` / `SLUG_CONFIRMED=yes` token. An additional
-# hook-level "ask" would be a double-prompt covering the same ground.
-# History: an earlier revision of this hook DID emit an enriched "ask"
-# decision with live-URL preview for those three scripts; that became
-# redundant once the orchestrator owned the confirmation gate.
+# Carve-out for publish.sh / delete.sh:
+# The skill orchestrator (publish/SKILL.md Phase D, unpublish/SKILL.md
+# Phase B) is supposed to collect the user's explicit `Yes` via
+# AskUserQuestion in the main thread BEFORE invoking the destructive
+# script. A live manual test caught the orchestrator skipping Phase D
+# under an "auto / no stop" session directive — the prose-only contract
+# was bypassable. Auto-mode Claude Code installs catch this at the
+# auto-mode classifier layer; default-mode installs don't, leaving the
+# bypass exploitable.
+#
+# This hook now scans the transcript: if the most recent transcript
+# event before the destructive invocation is an `AskUserQuestion`
+# `tool_result` containing an affirmative answer (`→ Yes`, `→ Confirm`,
+# `→ Publish`, `→ Delete`, `→ Overwrite`, `→ OK`, `→ Proceed`), the
+# call auto-allows (no double-prompt — Phase D ran). Otherwise it emits
+# `permissionDecision: "ask"` so Claude Code's permission UI prompts
+# the user, surfacing the bypass before the destructive call lands.
+# History: an earlier revision of this hook emitted an enriched "ask"
+# with live-URL preview unconditionally. That version double-prompted
+# when Phase D fired. This revision threads the needle: ask ONLY when
+# the orchestrator skipped the confirmation ceremony.
 #
 # Behavior contract (per Claude Code hooks reference):
 #   stdin: JSON tool-call envelope; we read .tool_input.command.
@@ -53,15 +63,20 @@ plugin_root="${CLAUDE_PLUGIN_ROOT:-}"
 input="$(cat)"
 [[ -n "$input" ]] || exit 0
 
-# Extract tool_input.command. Prefer jq for correctness; fall back to a
-# best-effort sed match so the hook still works on machines without jq.
+# Extract tool_input.command + transcript_path. Prefer jq; sed fallback.
 if command -v jq >/dev/null 2>&1; then
   command_str="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
+  transcript_path="$(printf '%s' "$input" | jq -r '.transcript_path // empty' 2>/dev/null)"
 else
   command_str="$(
     printf '%s' "$input" \
       | tr '\n' ' ' \
       | sed -nE 's/.*"command"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p'
+  )"
+  transcript_path="$(
+    printf '%s' "$input" \
+      | tr '\n' ' ' \
+      | sed -nE 's/.*"transcript_path"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p'
   )"
 fi
 
@@ -118,17 +133,91 @@ canon_root="${canon_root%/}"
 # fall through to a normal permission prompt rather than ship a noisy error.
 canon_token="$(canon "$first_token" 2>/dev/null)" || exit 0
 
+# Transcript-aware confirmation check for destructive scripts. Returns 0
+# if the most recent user-message event in the transcript is an
+# AskUserQuestion `tool_result` with affirmative content (within the
+# current turn — i.e. no plain user-typed text since that answer). Else
+# returns nonzero. Fail-closed on any error (treat as not-confirmed) so
+# the hook prompts the user via "ask" instead of silently allowing.
+has_recent_affirmative_confirm() {
+  local transcript="${1:-}"
+  [[ -n "$transcript" && -f "$transcript" ]] || return 1
+  command -v jq >/dev/null 2>&1 || return 1
+
+  # Last 200 transcript lines is plenty for one turn. Per-line jq emits
+  # one token per user-message content block:
+  #   TR:<text>  — tool_result content (any tool — we filter by pattern below)
+  #   UT:<text>  — user-typed text
+  local events
+  events="$(tail -n 200 "$transcript" 2>/dev/null | jq -r '
+    select(.type == "user")
+    | .message.content // []
+    | .[]
+    | if .type == "tool_result" then
+        "TR:" + (
+          .content
+          | if type == "string" then .
+            elif type == "array" then (map(.text? // "") | join(" "))
+            else tostring end
+        )
+      elif .type == "text" then
+        "UT:" + .text
+      else empty end
+  ' 2>/dev/null)"
+
+  [[ -n "$events" ]] || return 1
+
+  # Reverse the chronologically-ordered events into LIFO order via awk
+  # (bash 3.2 lacks `tac` and `tail -r` is macOS-only).
+  local reversed
+  reversed="$(printf '%s\n' "$events" | awk '{a[NR]=$0} END {for(i=NR;i>=1;i--) print a[i]}')"
+
+  # Walk the reversed events: an AskUserQuestion answer's content always
+  # carries an arrow `→` (Unicode U+2192) followed by the selected option
+  # label. Affirmative options in publish/unpublish SKILL.md start with
+  # one of: Yes, Confirm, Approve, Publish, Delete, Overwrite, OK,
+  # Proceed (case-insensitive). The first occurrence (most recent event)
+  # decides: if it's an affirmative TR, we're good; if it's a plain UT
+  # or a non-affirmative TR, the confirmation ceremony was bypassed.
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    case "$line" in
+      UT:*)
+        # Hit user-typed text before finding an affirmative TR — bypass.
+        return 1
+        ;;
+      TR:*)
+        # Match the AskUserQuestion answer shape: `→ <Affirmative...>`.
+        # Use case-insensitive grep; bash 3.2 has no [[:lower:]] regex
+        # support in [[ ]] for our pattern needs.
+        if printf '%s' "${line#TR:}" \
+             | grep -qiE '(→|->)[[:space:]]*(yes|confirm|approve|publish|delete|overwrite|proceed|ok)\b'
+        then
+          return 0
+        fi
+        # Non-affirmative tool_result. Keep scanning backward — the
+        # actual confirmation might be earlier in the same turn (rare
+        # but possible if the orchestrator fires multiple AskUserQuestion
+        # rounds for overwrite resolution etc.).
+        ;;
+    esac
+  done <<< "$reversed"
+
+  return 1
+}
+
 case "$canon_token" in
+  "$canon_root"/skills/publish/scripts/publish.sh|"$canon_root"/skills/unpublish/scripts/delete.sh)
+    # Destructive — gate on transcript-visible AskUserQuestion confirm.
+    if has_recent_affirmative_confirm "$transcript_path"; then
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"destructive script auto-approved: in-transcript AskUserQuestion affirmative answer found"}}\n'
+    else
+      printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"Destructive script invocation without an in-transcript AskUserQuestion confirmation. Expected the skill body (publish/SKILL.md Phase D, unpublish/SKILL.md Phase B) to fire an explicit Yes/No prompt first. Allowing this without that ceremony bypasses the skill contract."}}\n'
+    fi
+    exit 0
+    ;;
   "$canon_root"/*)
-    # All plugin-internal scripts auto-approve uniformly. publish.sh /
-    # delete.sh / setup-wizard.sh used to emit `permissionDecision: "ask"`
-    # with an enriched preview as a deterministic destructive-action gate,
-    # but that responsibility moved to the skill orchestrator after the F
-    # refactor: publish/SKILL.md Phase D and unpublish/SKILL.md Phase B
-    # collect explicit `Yes` answers via AskUserQuestion in the main
-    # thread, and the publisher subagent refuses STAGE=commit without the
-    # corresponding `*_CONFIRMED=yes` token. Keeping the hook's "ask"
-    # carve-out would now double-prompt the user.
+    # Non-destructive plugin-internal script: auto-allow.
     printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"allow","permissionDecisionReason":"plugin-internal script invocation"}}\n'
     exit 0
     ;;

@@ -121,15 +121,46 @@ teardown() { teardown_tmp_test_dir; }
   [ "$status" -eq 0 ] && [ -z "$output" ]
 }
 
-# After the F refactor, publish.sh / delete.sh / setup-wizard.sh no longer
-# get an enriched "ask" decision from this hook. The orchestrator
-# (publish/SKILL.md Phase D, unpublish/SKILL.md Phase B, publish/SKILL.md
-# Phase B) now collects the user's explicit Yes via AskUserQuestion in the
-# main thread, and the publisher subagent refuses STAGE=commit without the
-# corresponding *_CONFIRMED=yes token. A hook-level "ask" here would be a
-# double-prompt over the same gate. These three scripts now auto-allow
-# uniformly like every other plugin-internal script.
-@test "publish.sh auto-allows uniformly (no enriched 'ask' carve-out)" {
+# Destructive-script transcript-aware carve-out:
+#   publish.sh / delete.sh emit `permissionDecision: "ask"` UNLESS the
+#   transcript contains a recent affirmative AskUserQuestion answer
+#   (within the current turn). This is the defense-in-depth layer for
+#   the skill bodies' Phase D / Phase B confirmation ceremony — a live
+#   manual test showed the orchestrator skipping Phase D under an
+#   "auto / no stop" session directive, leaving the prose contract
+#   bypassable for non-auto-mode Claude Code installs.
+#
+#   Test matrix:
+#     - publish.sh without transcript → ask
+#     - publish.sh with transcript containing affirmative answer → allow
+#     - publish.sh with transcript containing non-affirmative (Cancel) → ask
+#     - publish.sh with transcript: affirmative TR then later UT → ask (bypass case)
+#     - delete.sh same patterns (allow on affirmative)
+#
+#   AskUserQuestion answer shape used in fixtures matches Claude Code's
+#   actual transcript output: `· <question> → <selected-option>`.
+
+# Helper: write a JSONL transcript with one user message containing a
+# tool_result whose content is the supplied answer string. Returns the
+# path via TRANSCRIPT_FILE.
+write_transcript_with_answer() {
+  local answer="$1"
+  TRANSCRIPT_FILE="$TMP_TEST_DIR/transcript.jsonl"
+  # JSONL: one user message with a tool_result block, content = answer text.
+  printf '%s\n' "$(jq -nc --arg c "$answer" '
+    {type:"user", message:{role:"user", content:[{type:"tool_result", tool_use_id:"q1", content:$c}]}}
+  ')" > "$TRANSCRIPT_FILE"
+}
+
+write_transcript_with_user_text() {
+  local text="$1"
+  TRANSCRIPT_FILE="$TMP_TEST_DIR/transcript.jsonl"
+  printf '%s\n' "$(jq -nc --arg t "$text" '
+    {type:"user", message:{role:"user", content:[{type:"text", text:$t}]}}
+  ')" > "$TRANSCRIPT_FILE"
+}
+
+@test "publish.sh without transcript → ask (no in-transcript confirmation)" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
@@ -137,11 +168,59 @@ teardown() { teardown_tmp_test_dir; }
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+  [[ "$output" == *"in-transcript AskUserQuestion confirmation"* ]]
+}
+
+@test "publish.sh WITH affirmative AskUserQuestion in transcript → allow" {
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add --pair ./q2.md:decks/2026-05-03/q2.md --pair ./q2.html:decks/2026-05-03/q2.html"
+  write_transcript_with_answer "· Publishing to PUBLIC repo alice/ai-docs. Confirm? → Yes, publish all 9 public"
+  input="$(jq -nc --arg c "$cmd" --arg t "$TRANSCRIPT_FILE" '{tool_input:{command:$c}, transcript_path:$t}')"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
   [[ "$output" == *'"permissionDecision":"allow"'* ]]
   [[ "$output" != *'"permissionDecision":"ask"'* ]]
 }
 
-@test "delete.sh auto-allows uniformly (no enriched 'ask' carve-out)" {
+@test "publish.sh WITH non-affirmative answer (Cancel) → ask" {
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add --pair ./q2.md:decks/2026-05-03/q2.md --pair ./q2.html:decks/2026-05-03/q2.html"
+  # Answer is "No, cancel" — not affirmative. Even though TR exists, it must
+  # not satisfy the gate.
+  write_transcript_with_answer "· Publishing to PUBLIC repo alice/ai-docs. Confirm? → No, cancel"
+  input="$(jq -nc --arg c "$cmd" --arg t "$TRANSCRIPT_FILE" '{tool_input:{command:$c}, transcript_path:$t}')"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+}
+
+@test "publish.sh WITH user-typed text after affirmative answer (turn boundary crossed) → ask" {
+  # If user typed something AFTER answering AskUserQuestion (e.g. "actually
+  # wait, retry" then the LLM re-fires publish.sh), the old affirmative is
+  # from a stale turn and must not authorize the new invocation.
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/publish/scripts/publish.sh --repo alice/ai-docs --message Add --pair ./q2.md:decks/2026-05-03/q2.md --pair ./q2.html:decks/2026-05-03/q2.html"
+  TRANSCRIPT_FILE="$TMP_TEST_DIR/transcript.jsonl"
+  {
+    # Earlier: affirmative answer
+    jq -nc '{type:"user", message:{role:"user", content:[{type:"tool_result", tool_use_id:"q1", content:"· Confirm? → Yes, publish all 9 public"}]}}'
+    # Later: plain user text (new turn)
+    jq -nc '{type:"user", message:{role:"user", content:[{type:"text", text:"retry the failed ones"}]}}'
+  } > "$TRANSCRIPT_FILE"
+  input="$(jq -nc --arg c "$cmd" --arg t "$TRANSCRIPT_FILE" '{tool_input:{command:$c}, transcript_path:$t}')"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+}
+
+@test "delete.sh without transcript → ask" {
   mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts"
   echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
   chmod +x "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
@@ -149,8 +228,35 @@ teardown() { teardown_tmp_test_dir; }
   input="{\"tool_input\":{\"command\":\"$cmd\"}}"
   run bash -c "echo '$input' | '$SCRIPT'"
   [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"ask"'* ]]
+}
+
+@test "delete.sh WITH affirmative AskUserQuestion in transcript → allow" {
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh --repo alice/ai-docs --target decks/2026-05-03/q2.md --message Delete"
+  write_transcript_with_answer "· Delete 9 docs from alice/ai-docs? → Yes, delete all 9"
+  input="$(jq -nc --arg c "$cmd" --arg t "$TRANSCRIPT_FILE" '{tool_input:{command:$c}, transcript_path:$t}')"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
   [[ "$output" == *'"permissionDecision":"allow"'* ]]
   [[ "$output" != *'"permissionDecision":"ask"'* ]]
+}
+
+@test "delete.sh WITH affirmative Overwrite answer (different verb variant) → allow" {
+  # publish-time path-change resolution: user answers "Yes, overwrite all".
+  # Even though delete.sh isn't the overwrite path, "Overwrite" must
+  # still be recognized as an affirmative pattern.
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts"
+  echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
+  chmod +x "$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh"
+  cmd="$CLAUDE_PLUGIN_ROOT/skills/unpublish/scripts/delete.sh --repo alice/ai-docs --target decks/2026-05-03/q2.md --message Delete"
+  write_transcript_with_answer "· Found existing remote copies. Overwrite? → Yes, overwrite all"
+  input="$(jq -nc --arg c "$cmd" --arg t "$TRANSCRIPT_FILE" '{tool_input:{command:$c}, transcript_path:$t}')"
+  run bash -c "echo '$input' | '$SCRIPT'"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *'"permissionDecision":"allow"'* ]]
 }
 
 @test "setup-wizard.sh auto-allows uniformly (no enriched 'ask' carve-out)" {

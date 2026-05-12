@@ -4,6 +4,26 @@ All notable changes to this plugin will be documented in this file.
 
 ## [Unreleased]
 
+### Added — destructive-script confirmation gate at hook level (defense in depth)
+
+- **`auto-allow-plugin-scripts.sh` now gates `publish.sh` / `delete.sh` on an in-transcript affirmative AskUserQuestion answer.** A live manual test caught the main-thread orchestrator skipping `publish/SKILL.md` Phase D under an "auto / no stop" session directive — the prose-only contract was bypassable. Auto-mode Claude Code installs catch this at the auto-mode classifier layer (the trace's `Denied by auto mode classifier` is what saved us); default-mode installs don't, leaving the bypass exploitable.
+- The hook reads the transcript via `transcript_path`, walks the most recent user-message events backward, and looks for a `tool_result` whose content matches the AskUserQuestion answer shape (`· <question> → <affirmative-option>` where the option starts with Yes / Confirm / Approve / Publish / Delete / Overwrite / OK / Proceed). If found within the current turn (no plain user-typed text since): auto-allows. If absent or stale (turn boundary crossed): emits `permissionDecision: "ask"` so Claude Code's permission UI surfaces the bypass.
+- Non-destructive plugin-internal scripts (`build-marp.sh`, `find-remote.sh`, `status.sh`, `setup-wizard.sh`, etc.) still auto-allow uniformly — no change for the read-only / build flows.
+- Bats: 6 new test cases pin the gate behavior: missing transcript → ask; affirmative TR (Yes) → allow; non-affirmative (Cancel) → ask; turn-boundary-crossed (UT after TR) → ask; Overwrite variant → allow; delete.sh same patterns. 173/173 pass.
+- This reinstates a hook-level safety the F refactor removed when the skill body owned the gate alone. Threading the needle on double-prompt: the hook only asks when the orchestrator skipped its own ceremony, so well-behaved runs surface ONE confirm (Phase D) — not two.
+
+### Changed — publish commits bundled into a single `publish.sh` call
+
+- **Phase E now invokes `publish.sh` ONCE for the whole batch.** Every slug's both `--pair`s land in one call → one Trees API commit → one Pages build → one race-free PATCH for the whole batch. Symmetric to the unpublish change. A 9-doc publish drops from 9 sequential commits (9 × ~5 API calls = 45) to 1 commit (18 blob POSTs + 1 tree + 1 commit + 1 PATCH = 21 API calls), and the orchestrator waits on one HTTP round-trip set instead of nine.
+- Commit message format: `Add <slug>` (N=1 new), `Update <slug>` (N=1 overwrite), `Add <N> docs: <slugs>` (N>1 all-new), `Update <N> docs: <slugs>` (N>1 all-overwrite), `Publish <N> docs: <slugs>` (N>1 mixed). Truncated to ~120 chars with `+<remaining> more` suffix.
+- Success surfacing collapses to ONE block listing every slug + URL + `[new]/[updated]` tag. Per-slug `stale_paths` notes still attach to their own bullet.
+- Trade-off: per-slug commit granularity in git history is gone. Each batch is one commit. Revert granularity is per-batch; users can still unpublish individual slugs via `/ai-docs:unpublish <slug>` if they want surgical removal after the fact. Atomicity is the win — partial publish state can't happen.
+
+### Fixed — `publish` confirm prompt no longer hallucinates duplicate URLs
+
+- Live trace caught the orchestrator constructing a 12-URL confirmation prompt for a 9-slug batch — three URLs duplicated. The actual `publish.sh` calls were correct (9 unique commits); only the prompt body was wrong. Root cause: LLM enumerated URLs in prose by retyping from short-term memory.
+- `publish/SKILL.md` Phase D now explicitly instructs the orchestrator to BUILD the URL list via a deterministic shell loop (`for s in ${SLUGS[@]}; do printf -- '- ...\n'; done`) and use that exact output as the `AskUserQuestion` body. Added to the "must NOT do" list: never enumerate URLs from memory inside the confirm prompt. Soft mitigation (skill prose isn't enforceable code), but moves the load-bearing data construction from prose-generation into deterministic bash.
+
 ### Changed — unpublish commits bundled into a single `delete.sh` call
 
 - **Phase C now invokes `delete.sh` ONCE for the whole batch.** Every slug's every path lands in one `--target`-rich call → one Trees API commit → one Pages build → one 404 window. Previous design dispatched `delete.sh` per slug (sequential to avoid the PATCH-ref race); bundling sidesteps the race entirely (single PATCH) AND eliminates per-call overhead. For a 9-slug batch: 9 commits → 1 commit, plus the orchestrator now waits for one HTTP round-trip set instead of nine.
