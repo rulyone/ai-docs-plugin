@@ -254,83 +254,84 @@ declared_agent_skill_refs() {
   fi
 }
 
-@test "ai-docs-publisher prompt uses --target syntax for delete.sh (not --path/--sha)" {
+@test "unpublish/SKILL.md uses --target syntax for delete.sh (not --path/--sha)" {
   # Why: delete.sh was rewritten to use the Git Trees API for atomic
   # multi-file deletes (one commit, one Pages build, one 404 window). The
-  # agent prompt MUST call it with bundled --target <path> args; the legacy
+  # skill body MUST call it with bundled --target <path> args; the legacy
   # --path / --sha per-file flags would exit 2 with "unknown arg" and also
   # defeat the bundling design (one commit per file). A revert to the
   # per-file shape is the most likely class of drift here. (Earlier
   # iterations accepted --target <path>:<sha>; the :sha suffix was dropped
   # once we confirmed the Trees API marks deletions via sha:null in the new
   # tree and doesn't require the pre-delete SHA.)
-  local agent="$REPO_ROOT/agents/ai-docs-publisher.md"
-  [ -f "$agent" ] || skip "publisher agent not present"
+  local skill="$REPO_ROOT/skills/unpublish/SKILL.md"
+  [ -f "$skill" ] || { echo "missing $skill" >&2; return 1; }
 
-  # Positive: the prompt must call delete.sh with --target somewhere.
-  if ! grep -qE 'delete\.sh[^`]*--target' "$agent"; then
-    echo "publisher prompt does not call delete.sh with --target" >&2
-    grep -nE 'delete\.sh' "$agent" | head -3 >&2
+  # Positive: the skill must call delete.sh with --target somewhere.
+  if ! grep -qE 'delete\.sh[^`]*--target' "$skill" && ! awk '/delete\.sh/,/^$/' "$skill" | grep -qE -- '--target'; then
+    echo "unpublish/SKILL.md does not call delete.sh with --target" >&2
+    grep -nE 'delete\.sh' "$skill" | head -3 >&2
     return 1
   fi
 
-  # Negative: the prompt must NOT use --path or --sha as flags to delete.sh
-  # on a line that mentions delete.sh.
-  if grep -nE 'delete\.sh[^`]*--(path|sha)\b' "$agent"; then
-    echo "publisher prompt still uses legacy --path/--sha for delete.sh" >&2
+  # Negative: the skill must NOT use --path or --sha as flags to delete.sh.
+  if grep -nE 'delete\.sh[^`]*--(path|sha)\b' "$skill"; then
+    echo "unpublish/SKILL.md still uses legacy --path/--sha for delete.sh" >&2
     return 1
   fi
 }
 
-@test "ai-docs-publisher prompt uses --pair syntax for publish.sh (not --src/--dest)" {
+@test "publish/SKILL.md uses --pair syntax for publish.sh (not --src/--dest)" {
   # Why: publish.sh was rewritten to use the Git Trees API for atomic
-  # md+html commits. The agent prompt MUST call it with --pair <src>:<dest>;
+  # md+html commits. The skill body MUST call it with --pair <src>:<dest>;
   # the legacy --src / --dest flags would exit 2 with "unknown arg". A
   # well-meaning revert of the prompt back to per-file invocations is the
   # most likely class of drift here, and it would silently break every
   # publish run. Static check catches it cheaply.
-  local agent="$REPO_ROOT/agents/ai-docs-publisher.md"
-  [ -f "$agent" ] || skip "publisher agent not present"
+  local skill="$REPO_ROOT/skills/publish/SKILL.md"
+  [ -f "$skill" ] || { echo "missing $skill" >&2; return 1; }
 
-  # Positive: the prompt must call publish.sh with --pair somewhere.
-  if ! grep -qE 'publish\.sh[^`]*--pair' "$agent"; then
-    echo "publisher prompt does not call publish.sh with --pair" >&2
-    grep -nE 'publish\.sh' "$agent" | head -3 >&2
+  # Positive: the skill must call publish.sh with --pair somewhere. The
+  # invocation may span lines (multi-line shell block), so accept either a
+  # same-line or windowed match.
+  if ! grep -qE 'publish\.sh[^`]*--pair' "$skill" && ! awk '/publish\.sh/,/^$/' "$skill" | grep -qE -- '--pair'; then
+    echo "publish/SKILL.md does not call publish.sh with --pair" >&2
+    grep -nE 'publish\.sh' "$skill" | head -3 >&2
     return 1
   fi
 
-  # Negative: the prompt must NOT reference --src or --dest as flags to
-  # publish.sh anywhere on a line that mentions publish.sh.
-  if grep -nE 'publish\.sh[^`]*--(src|dest)\b' "$agent"; then
-    echo "publisher prompt still uses legacy --src/--dest for publish.sh" >&2
+  # Negative: the skill must NOT reference --src or --dest as flags to
+  # publish.sh.
+  if grep -nE 'publish\.sh[^`]*--(src|dest)\b' "$skill"; then
+    echo "publish/SKILL.md still uses legacy --src/--dest for publish.sh" >&2
     return 1
   fi
 }
 
-@test "ai-docs-publisher prompt declares STAGE-based input contract" {
-  # Why: F refactor moved user interaction to the skill main thread. The
-  # publisher subagent now accepts STAGE=propose|commit and refuses to
-  # commit destructive ops without explicit confirmation tokens
-  # (PUBLIC_CONFIRMED, OVERWRITE_CONFIRMED, SLUG_CONFIRMED). A revert that
-  # drops STAGE would silently re-engage the old multi-dispatch UI flow
-  # and re-open the auto-mode-classifier denial we hit on the previous
-  # subagent-owns-config-write design.
-  #
-  # Also pins the multi-value `needs_confirm` shape and the `stale_paths`
-  # output line, both added so the orchestrator can fire combined gates
-  # (public+overwrite) and surface legacy nested-path orphans without
-  # improvising contract semantics in main.
-  local agent="$REPO_ROOT/agents/ai-docs-publisher.md"
-  [ -f "$agent" ] || skip "publisher agent not present"
+@test "publish/SKILL.md declares main-thread orchestration contract" {
+  # Why: post-B3, the publisher subagent is gone. publish/SKILL.md drives
+  # every phase from main thread directly. The contract tokens documented
+  # here must remain present so a careless refactor doesn't silently
+  # reintroduce a subagent dispatch (which would re-impose the ~16k-per-
+  # dispatch baseline B3 removed) or drop the sequential-commit constraint
+  # that prevents the PATCH-ref race.
+  local skill="$REPO_ROOT/skills/publish/SKILL.md"
+  [ -f "$skill" ] || { echo "missing $skill" >&2; return 1; }
 
   local missing=""
-  for token in "STAGE" "propose" "commit" "PUBLIC_CONFIRMED" "SLUG_CONFIRMED" "Blocker" "stale_paths" "comma-separated"; do
-    if ! grep -qF "$token" "$agent"; then
+  for token in "main thread" "needs_confirm" "stale_paths" "sequential" "find-remote.sh"; do
+    if ! grep -qF "$token" "$skill"; then
       missing="$missing $token"
     fi
   done
   if [ -n "$missing" ]; then
-    echo "publisher prompt missing required STAGE-contract tokens:$missing" >&2
+    echo "publish/SKILL.md missing required contract tokens:$missing" >&2
+    return 1
+  fi
+
+  # Negative: must NOT dispatch a publisher subagent.
+  if grep -qE 'subagent_type:.*ai-docs-publisher' "$skill"; then
+    echo "publish/SKILL.md still dispatches the (removed) ai-docs-publisher subagent" >&2
     return 1
   fi
 }

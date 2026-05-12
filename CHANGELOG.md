@@ -4,6 +4,27 @@ All notable changes to this plugin will be documented in this file.
 
 ## [Unreleased]
 
+### Changed — unpublish commits bundled into a single `delete.sh` call
+
+- **Phase C now invokes `delete.sh` ONCE for the whole batch.** Every slug's every path lands in one `--target`-rich call → one Trees API commit → one Pages build → one 404 window. Previous design dispatched `delete.sh` per slug (sequential to avoid the PATCH-ref race); bundling sidesteps the race entirely (single PATCH) AND eliminates per-call overhead. For a 9-slug batch: 9 commits → 1 commit, plus the orchestrator now waits for one HTTP round-trip set instead of nine.
+- Commit message format: `Delete <slug>` (N=1) or `Delete <N> docs: <slug1>, <slug2>, ...` (N>1), truncated to ~120 chars with `+<remaining> more` if longer.
+- Success line collapses to ONE message for the batch listing every slug + its paths, instead of N per-slug `Unpublished:` lines.
+- Atomic: either every path is deleted or none is. `delete.sh`'s internal fast-forward retry still covers the natural race against an unrelated push between our GET and PATCH; nothing about the bundling weakens that.
+
+### Fixed — `find-remote.sh` no longer false-matches prefix-sibling slugs
+
+- **`<slug>-` arm dropped** from the basename matcher. The script now matches only basenames that start with `<slug>.` (canonical pair). The earlier `<slug>-` arm was a never-used aspirational sibling-discovery feature (q2-followup, q2-summary) that created a real false-positive for prefix-overlapping slugs: searching for slug `architecture-of-a-day` returned 4 hits because `architecture-of-a-day-minimal.{md,html}` ALSO started with `architecture-of-a-day-`, tripping the unpublish skill's "3+ hits → ambiguous → AskUserQuestion" classifier even though each slug owned its exact pair and there was no real ambiguity. Surfaced live in a 9-slug unpublish manual test where the orchestrator overrode the contract by reasoning about prefix overlap (worked here but unsafe for less obvious overlaps). Reintroduce the arm only behind an explicit `--include-siblings` flag if a real sibling-discovery use case lands.
+- Regression test added: `tests/skills/publish/find-remote.bats` now pins that `--slug q2` does NOT match `q2-followup.{md,html}`.
+
+### Removed — `ai-docs-publisher` subagent (full main-thread orchestration)
+
+- **Subagent eliminated for publish + unpublish.** After the F refactor moved user interaction to main and F1 moved unpublish discovery to main, the publisher subagent's remaining job per dispatch was three bash calls — all auto-allowed by `auto-allow-plugin-scripts.sh`. Every dispatch paid ~16k of subagent-context baseline; a 9-doc publish batch was costing ~300k of pure overhead before any useful work landed. The destructive-confirmation gates (`PUBLIC_CONFIRMED` / `OVERWRITE_CONFIRMED` / `SLUG_CONFIRMED`) already lived in the main-thread `AskUserQuestion` flow; the subagent re-validating tokens that main itself set was a tautology, not defense-in-depth. The skill bodies now execute `_config.sh`, `find-remote.sh`, `publish.sh`, and `delete.sh` directly. Estimated 9-doc publish batch cost: ~300k → ~15-20k (~95% reduction); 9-slug unpublish batch: ~110k → ~5-10k. No UX change.
+- **Files deleted:** `agents/ai-docs-publisher.md`, `tests/eval/publisher.spec.ts` (P1-P3 covered the now-removed STAGE-contract gates), `tests/eval/orchestrator.spec.ts` (covered the orchestrator pause-contract specifically against the publisher subagent — moot now that no subagent owns destructive gates).
+- **`skills/publish/SKILL.md` rewritten end-to-end.** Phase A reads config; Phase B runs setup wizard (unchanged); Phase C runs doc-type detection + `find-remote.sh` directly in main (multi-doc fans out as parallel Bash calls in one assistant turn); Phase D batches confirmation gates by shape; Phase E runs `publish.sh` per slug sequentially. Sequential commits remain mandatory — `PATCH refs/heads/<branch>` race is unchanged.
+- **`skills/unpublish/SKILL.md` Phase C rewritten** to invoke `delete.sh` directly. Phase A (discovery in main, from F1) and Phase B (mandatory confirmation, from F refactor) unchanged.
+- **`hooks/no-subagent-redispatch.sh`** comment updated — hook still applies to `ai-docs-builder` (the only remaining subagent), still defends against the same forging pattern, just with the publisher cited as historical context rather than active scope.
+- **`tests/integrity.bats`** publisher-prompt assertions retargeted to the SKILL.md bodies: `delete.sh --target` (unpublish skill), `publish.sh --pair` (publish skill), main-thread contract tokens (`main thread`, `needs_confirm`, `stale_paths`, `sequential`, `find-remote.sh`) all pinned. Added negative assertion: publish/SKILL.md must NOT dispatch a `subagent_type: ai-docs:ai-docs-publisher`, so a careless refactor can't silently reintroduce the cost.
+
 ### Changed — unpublish discovery moved to main thread (token reduction)
 
 - **`STAGE=propose` removed for `MODE=delete`.** Unpublish discovery is two read-only commands (`_config.sh read` + `find-remote.sh`); both are auto-allowed and trivially parseable. The previous design dispatched the publisher subagent per slug just to run them, paying ~16k tokens per dispatch in subagent system-prompt baseline. Moving discovery to the skill main thread cuts ~144k tokens off a 9-slug batch with no UX change.

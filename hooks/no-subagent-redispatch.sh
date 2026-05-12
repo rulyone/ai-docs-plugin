@@ -2,15 +2,19 @@
 # PreToolUse hook on the Task tool: prevents the orchestrator from re-
 # dispatching a paused subagent without an intervening user message.
 #
-# Why: when a subagent emits a non-success message (no `Published:` /
-# `Unpublished:` opener — see agents/ai-docs-publisher.md output contract),
-# the contract is to surface verbatim and STOP. Some orchestrator runtimes
+# Why: when a subagent emits a non-success message (no success opener like
+# `Published:` / `Unpublished:` — historically the publisher's contract,
+# now preserved as the canonical success-shape any subagent can emit), the
+# contract is to surface verbatim and STOP. Some orchestrator runtimes
 # misinterpret the subagent's pause as a question to themselves, fabricate
 # an answer (typically "yes" at a destructive-confirmation prompt), and
 # re-dispatch the subagent with the synthesized answer in its prompt. That
-# silently bypasses Cardinal Rule 2 ("Destructive operations require
-# explicit confirmation"). This hook makes the contract structural rather
-# than prose-only.
+# silently bypasses any Cardinal Rule the subagent enforces. This hook
+# makes the contract structural rather than prose-only.
+#
+# Post-B3 (publisher subagent removed), the only remaining subagent is
+# ai-docs-builder. The hook still applies: builder pauses on its own
+# Mermaid-render confirmations etc., and the same forging risk exists.
 #
 # Algorithm (single pass over the transcript, last 200 lines for perf):
 #   For each line, track:

@@ -5,7 +5,7 @@ description: Use when the user asks to unpublish, delete, remove, take down, ret
 
 # unpublish
 
-Drop a previously published `.md` + `.html` pair from the user's configured GitHub Pages repo. URL 404s after the next Pages build (1–3 min); git history preserves the file (recoverable via `git log`). Main thread owns discovery, classification, and the mandatory confirmation prompt; the publisher subagent only executes the destructive commit. See `ai-docs:askuser-protocol` for the orchestrator/subagent boundary.
+Drop a previously published `.md` + `.html` pair from the user's configured GitHub Pages repo. URL 404s after the next Pages build (1–3 min); git history preserves the file (recoverable via `git log`). Main thread owns the full flow — discovery, classification, mandatory confirmation, and the `delete.sh` invocation. No subagent dispatch.
 
 ## When to fire
 
@@ -28,11 +28,11 @@ Deletes ONLY from the configured repo (`~/.config/ai-docs/config.json` user-scop
 
 ## Mandatory confirmation (Cardinal Rule)
 
-Deletion is destructive. The orchestrator ALWAYS asks the user via `AskUserQuestion` before dispatching `STAGE=commit`. The user's explicit "Yes" becomes `SLUG_CONFIRMED=yes` in the commit dispatch. Without it, the subagent refuses.
+Deletion is destructive. The skill ALWAYS asks the user via `AskUserQuestion` before invoking `delete.sh`. Without an explicit "Yes" at the confirmation gate (Phase B), no commit fires.
 
-## Why discovery runs in main (not a subagent)
+## Why no subagent
 
-Unpublish discovery is two read-only commands: `_config.sh read` + `find-remote.sh`. Both are auto-allowed by `auto-allow-plugin-scripts.sh`. Running them in main thread costs ~500 tokens; dispatching the publisher subagent costs ~16k per slug (system prompt + skill preload reload). For a 9-slug batch that's ~144k saved with no UX change. The subagent stays in charge of the destructive commit — that's where the SLUG_CONFIRMED gate enforcement and the atomic delete.sh call belong.
+All commands this skill needs — `_config.sh read`, `find-remote.sh`, `delete.sh` — are auto-allowed by `auto-allow-plugin-scripts.sh`. The publisher subagent's only remaining responsibility post-F1 was three bash calls per dispatch, paying ~16k of subagent baseline for each. A 9-slug batch was costing ~110k of pure overhead. The destructive-confirmation gate already lives in the main-thread `AskUserQuestion` flow; the subagent's token validation was a tautology, not defense-in-depth. The skill body now executes the scripts directly.
 
 ## Orchestration (main thread)
 
@@ -58,27 +58,37 @@ Propose:
 
 `AskUserQuestion`: "Delete N docs from `<repo>`? URL will 404 in 1–3 min after the next Pages build. Git history preserves the files. Docs: `<slug-list>`." — options `Yes, delete all N`, `Cancel`.
 
-- Yes → `SLUG_CONFIRMED=yes` for every commit dispatch. Continue to Phase C.
+- Yes → continue to Phase C.
 - Cancel → surface "Unpublish cancelled." and STOP.
 
-### Phase C — commit (sequential)
+### Phase C — commit (single bundled call)
 
-For each slug with resolved paths, dispatch the publisher subagent. **One dispatch per slug, awaiting completion before the next.** Parallel commits race on `PATCH refs/heads/<branch>` and trigger 422 retries — the same constraint as publish/SKILL.md Phase E. Sequential = deterministic + no false-positive recovery prose in the subagent.
+ALL slugs' paths land in ONE `delete.sh` invocation. The Trees API accepts an arbitrary number of `--target` entries; bundling them yields one commit, one Pages build, and one 404 window for the whole batch — eliminating both the PATCH-ref race and the per-call overhead.
 
 ```
-description: "Commit unpublish: <slug>"
-subagent_type: "ai-docs:ai-docs-publisher"
-prompt: |
-  MODE: delete
-  STAGE: commit
-  SLUG: <slug>
-  PATHS: <path1>,<path2>[,<path3>...]
-  SLUG_CONFIRMED: yes
+${CLAUDE_PLUGIN_ROOT}/skills/unpublish/scripts/delete.sh \
+  --repo "$REPO" \
+  --message "Delete <N> docs: <slug1>, <slug2>, ..." \
+  --target "<slug1-path1>" --target "<slug1-path2>" \
+  --target "<slug2-path1>" --target "<slug2-path2>" \
+  ...
 ```
 
-Subagent returns `Unpublished: <paths>. URL 404 in 1–3 min after next Pages build.` Surface verbatim per slug as it returns.
+Commit message format: `Delete <N> docs: <comma-separated slugs>` when N > 1; `Delete <slug>` when N = 1. Truncate the slug list at ~5 entries with `+<remaining>` suffix if message would exceed ~120 chars (e.g. `Delete 9 docs: a, b, c, d, e +4 more`).
 
-`Refusal:` → surface + STOP (don't proceed to remaining slugs; investigate first).
+`delete.sh` is idempotent for already-gone paths via the Trees API's `sha:null` marker, and handles the fast-forward ref race with one internal retry. A nonzero exit means BOTH attempts failed — surface stderr verbatim and STOP. The bundle is atomic: either every path was deleted or none was, no partial state to clean up.
+
+Surface ONE success line covering the whole batch:
+
+```
+Unpublished <N> docs from <repo>:
+- <slug1>: <slug1-paths>
+- <slug2>: <slug2-paths>
+...
+URLs 404 in 1–3 min after next Pages build.
+```
+
+For N = 1, collapse to the single-line form: `Unpublished: <paths>. URL 404 in 1–3 min after next Pages build.`
 
 ### Phase D — CWD cleanup (post-delete, single batched question)
 
@@ -96,14 +106,12 @@ The phases above already handle multi-doc. Summary of the parallelism contract:
 - **Phase A discovery** — `find-remote.sh` calls run in parallel (one assistant turn, multiple Bash tool calls). Auto-allowed.
 - **Phase A ambiguity prompts** — one `AskUserQuestion` per ambiguous slug (can't combine because each has different options).
 - **Phase B confirmation** — single batched `AskUserQuestion` listing all slugs.
-- **Phase C commits** — **sequential, one slug at a time.** Never parallel.
+- **Phase C commit** — **one bundled `delete.sh` call** covering every slug's paths. Not per-slug, not parallel.
 - **Phase D cleanup** — single batched `AskUserQuestion`.
 
 ## What this skill must NOT do
 
-- Never call `gh api` / `delete.sh` from main — dispatch the subagent (Phase C only).
 - Never delete from a repo other than the configured one.
-- Never proceed past Phase B without an explicit user "Yes" (which becomes `SLUG_CONFIRMED=yes`).
-- Never split a `.md`+`.html` pair into separate `delete.sh` calls — bundling is the atomicity guarantee, handled inside the subagent's `STAGE=commit`.
+- Never proceed past Phase B without an explicit user "Yes".
+- Never split paths across multiple `delete.sh` calls — bundle every slug's every path into ONE call (atomicity + race-free).
 - Never `rm` local CWD files unless the user opted in at Phase D.
-- Never dispatch Phase C commits in parallel — the GitHub PATCH-ref race produces 422s that look like deletion failures but aren't, and the subagent's recovery prose burns tokens diagnosing a non-bug.

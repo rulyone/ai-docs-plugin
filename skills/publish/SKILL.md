@@ -5,7 +5,7 @@ description: Use when the user asks to publish, push, deploy, ship, update, or r
 
 # publish
 
-Push a `.md` + `.html` pair to the configured GitHub Pages repo. Orchestrator (main thread) owns all user interaction; subagent executes one staged step per dispatch. See `ai-docs:askuser-protocol`.
+Push a `.md` + `.html` pair to the configured GitHub Pages repo. Main thread owns the full flow — config detection, doc-type classification, remote search, user confirmation, and the `publish.sh` invocation. No subagent dispatch.
 
 ## When to fire
 
@@ -21,20 +21,22 @@ Push a `.md` + `.html` pair to the configured GitHub Pages repo. Orchestrator (m
 
 ## Repo boundary
 
-Publishes ONLY to the configured repo. Project-scope (`<proj>/.ai-docs/config.json`) overrides user-scope (`~/.config/ai-docs/config.json`) when present — walk-up matches the closest `.ai-docs/` marker dir from CWD. Subagent refuses any non-configured repo.
+Publishes ONLY to the configured repo. Project-scope (`<proj>/.ai-docs/config.json`) overrides user-scope (`~/.config/ai-docs/config.json`) when present — walk-up matches the closest `.ai-docs/` marker dir from CWD. The skill refuses any non-configured repo.
 
-## Orchestration
+## Why no subagent
+
+After the F refactor moved user interaction to main and F1 moved unpublish discovery to main, the publisher subagent's remaining job was three bash calls per dispatch — `_config.sh read`, `find-remote.sh`, `publish.sh`. Every dispatch paid ~16k of subagent-context baseline; for a 9-slug batch that's ~300k tokens of pure overhead. All three scripts are auto-allowed by `auto-allow-plugin-scripts.sh`, and the destructive-confirmation gate already lives in the main-thread `AskUserQuestion` flow. The subagent added cost without protection. The skill body now executes the scripts directly.
+
+## Orchestration (main thread)
 
 ### Phase A — config state
 
 1. `CONFIG_PATH=$(${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/_config.sh path)`.
-2. `test -s "$CONFIG_PATH"` → `present` (continue to Phase C; read config briefly to know `visibility`) or `missing` (Phase B first).
+2. `test -s "$CONFIG_PATH"` → `present` (read config: `REPO`, `VISIBILITY`, `default_folders`; continue to Phase C) or `missing` (Phase B first).
 
 Read-only `_config.sh` commands are auto-allowed.
 
 ### Phase B — setup (only when missing)
-
-Runs on main thread (not subagent) — auto-mode classifier accepts writes happening in direct response to in-transcript `AskUserQuestion` answers.
 
 1. `gh auth status`. Unauthenticated → surface "run `gh auth login` and re-trigger publish", STOP.
 2. `AskUserQuestion`: "Publish into an existing GitHub repo, or create a new one?" — options `Use existing`, `Create new`.
@@ -54,64 +56,81 @@ Runs on main thread (not subagent) — auto-mode classifier accepts writes happe
 5. `OWNER=$(gh api user --jq .login)`.
 6. `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/setup-wizard.sh --owner "$OWNER" --repo "$REPO" --visibility "$VIS"`. Wizard nonzero (paid-plan failure) → surface verbatim, STOP. No auto-retry.
 
-### Phase C — STAGE=propose
+### Phase C — discovery + proposal (per slug, main thread)
 
-```
-description: "Propose publish: <slug>"
-subagent_type: "ai-docs:ai-docs-publisher"
-prompt: |
-  MODE: publish
-  STAGE: propose
-  SRC_FILES: ./<slug>.md, ./<slug>.html
-  [DEST_PATH: <user-supplied, WITHOUT extension>]
-```
+For each user-named slug. Multi-slug: issue Steps 1 and 4 as parallel Bash tool calls in a single assistant turn (read-only and cheap).
 
-Parse response:
-- **`Proposal:`** → extract `visibility`, `dest`, `url`, `collision`, `stale_paths`, `needs_confirm`. Phase D.
-- **`## Missing Inputs`** → collect missing values via `AskUserQuestion`, re-dispatch.
-- **`Refusal:`** → surface verbatim, STOP. No auto-retry.
+1. **Detect doc-type from CWD files:**
+   ```
+   if head -n 30 "<slug>.md" | grep -qE '^marp:'; then TYPE=deck
+   elif grep -q '<aside id="toc">' "<slug>.html"; then TYPE=report
+   else TYPE=general
+   fi
+   ```
+   The `.md` test matches both `marp: true` and `marp:` followed by an inline value. The `.html` test pins the report adapter's TOC sentinel that pandoc emits.
 
-### Phase D — confirm gates
+2. **Map to folder:** `FOLDER=$(jq -r ".default_folders.<TYPE> // empty" "$CONFIG_PATH")`. Empty → STOP with "default_folders.<TYPE> missing from config — re-run setup or hand-edit `$CONFIG_PATH`".
 
-Treat `needs_confirm` as a **comma-separated set**. Fire EVERY applicable gate (order doesn't matter); each Yes sets one token in the Phase E dispatch. Skip Phase D only when `needs_confirm: none`.
+3. **Compute DEST_PATH:** `DATE=$(date -u +%Y-%m-%d)`. `DEST_PATH="$FOLDER/$DATE/<slug>"` (no extension). If the user supplied an explicit `DEST_PATH` (e.g. after an overwrite-resolve), use that instead.
 
-- `public` in set → `AskUserQuestion`: "Publishing to PUBLIC repo `<repo>`. Doc will be world-readable at `<url>`. Confirm?" — options `Yes, publish public`, `No, cancel`. Yes → `PUBLIC_CONFIRMED=yes`. No → "Publish cancelled.", STOP.
-- `overwrite` in set → `AskUserQuestion`: "Found `<collision-paths>`. Overwrite?" — options `Yes, overwrite`, `No, different path`, `Cancel`.
-  - Yes → `OVERWRITE_CONFIRMED=yes`.
-  - Different path → `AskUserQuestion`: "New path?" — **options (must provide ≥2):** `Use <doc-type>/<today>/<slug> (Recommended new-date subfolder)`, `Use clients/<slug>`. Auto-added `Other` lets the user type a fully-custom path. Update `DEST_PATH`, re-dispatch Phase C.
+4. **Find remote hits:** `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/find-remote.sh --repo "$REPO" --slug "<slug>"`. Each line is `path<TAB>sha`.
+
+5. **Classify hits:**
+   - **Collision** = hits whose path equals `<DEST_PATH>.md` OR `<DEST_PATH>.html` exactly. These are the files `publish.sh` will overwrite.
+   - **Stale** = hits matching the slug but NOT equal to `<DEST_PATH>.{md,html}`. Common after the legacy DEST_PATH-as-dir bug, or when republishing to a new date subfolder. These stay live at their old URL until explicitly unpublished.
+
+6. **Compute needs_confirm set** for this slug:
+   - Add `public` if `VISIBILITY=public`.
+   - Add `overwrite` if collision present.
+   - May be empty.
+
+### Phase D — confirm gates (combined when shape matches)
+
+Iterate the union of `needs_confirm` sets across all slugs. Combine slugs into one `AskUserQuestion` per gate when their gate shape matches.
+
+- **`public` gate** → one prompt listing every public URL: "Publishing to PUBLIC repo `<repo>`. N doc(s) will be world-readable at: `<url1>`, `<url2>`, … Confirm?" — options `Yes, publish all N public`, `No, cancel`. No → "Publish cancelled.", STOP.
+- **`overwrite` gate** → one prompt listing every collision: "Found existing remote copies at `<paths>`. Overwrite?" — options `Yes, overwrite all`, `No, different paths`, `Cancel`.
+  - Yes → mark every collided slug as overwrite-approved.
+  - Different paths → for each collided slug, `AskUserQuestion`: "New path for `<slug>`?" — **options (must provide ≥2):** `Use <TYPE>/<today>/<slug> (Recommended new-date subfolder)`, `Use clients/<slug>`. Auto-added `Other` lets the user type a fully-custom path. Update that slug's `DEST_PATH`, re-run Phase C step 4–6 for it (find-remote may have changed).
   - Cancel → "Publish cancelled.", STOP.
 
-### Phase E — STAGE=commit
+Cancel at any gate skips the entire batch — no partial publish.
+
+### Phase E — commit (per slug, sequential)
+
+For each slug whose gates passed. **One slug at a time, await each before the next.** Parallel commits race on `PATCH refs/heads/<branch>` and trigger 422 retries; `publish.sh` has one internal retry but parallelism exhausts it.
 
 ```
-description: "Commit publish: <slug>"
-subagent_type: "ai-docs:ai-docs-publisher"
-prompt: |
-  MODE: publish
-  STAGE: commit
-  SRC_FILES: ./<slug>.md, ./<slug>.html
-  DEST_PATH: <dest, WITHOUT extension>
-  [PUBLIC_CONFIRMED: yes]
-  [OVERWRITE_CONFIRMED: yes]
+${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/publish.sh \
+  --repo "$REPO" \
+  --message "<verb> <slug>" \
+  --pair "<slug>.md:<DEST_PATH>.md" \
+  --pair "<slug>.html:<DEST_PATH>.html"
 ```
 
-`Published: <url> ...` → surface verbatim. If Phase C's Proposal reported `stale_paths != none`, append one informational line after the success message:
+`<verb>` = `Add` (no collision = new) | `Update` (collision = overwrite). Both pairs in ONE call (bundling = atomicity guarantee).
 
-> Note: legacy copies still served at `<stale-path-1>`, `<stale-path-2>`. Run `/ai-docs:unpublish <slug>` to clean them up.
+Compute `URL=https://<owner>.github.io/<repo>/<DEST_PATH>.html`. Surface per slug as the commit returns:
 
-Done.
+```
+Published: <URL> ([new]|[updated]) ([public]|[private]). Pages deploy: 1–3 min for first publish, ~1 min for updates.
+```
 
-`## Missing Inputs` → collect + re-dispatch.
-`Refusal:` → surface, STOP.
+If that slug's Phase C found `stale_paths`, append one informational line immediately after:
 
-## Multi-doc batching
+```
+Note: legacy copies still served at <stale-path-1>, <stale-path-2>. Run `/ai-docs:unpublish <slug>` to clean them up.
+```
 
-When the user picks multiple slugs in one publish run:
+`publish.sh` nonzero → surface the script's stderr verbatim and STOP the batch (don't proceed to remaining slugs). Don't auto-retry.
 
-1. **Phase C (propose) MAY run in parallel** across slugs — propose is read-only (`_config.sh read` + `find-remote.sh`), no PATCH-ref race.
-2. **Phase D (gates) SHOULD combine across slugs when the gate shape is identical** (same `needs_confirm` set + same repo). One AskUserQuestion covers both: e.g. `"Publishing to PUBLIC repo X. iterm2 + claude-overview will be world-readable at <url1>, <url2>. Confirm?"`. Cuts user prompts in half.
-3. **Phase E (commit) MUST run sequentially**, one slug fully complete before the next dispatches. Parallel commits race on `PATCH refs/heads/<branch>` and trigger 422 retries (publish.sh's internal retry-once may exhaust in this case). Sequential = deterministic + no retries.
-4. Surface each `Published:` line as it returns; append the per-slug `stale_paths` note immediately after that slug's success line.
+## Multi-doc batching summary
+
+- **Phase A** — once.
+- **Phase B** — once (only if missing).
+- **Phase C** — parallel-OK; bash detection + `find-remote.sh` calls fan out across slugs in a single assistant turn.
+- **Phase D** — combine across slugs when gate shape matches. One prompt per gate, not per slug.
+- **Phase E** — **sequential, one slug at a time.** Never parallel.
 
 ## Path semantics
 
@@ -123,7 +142,7 @@ Defers to `skills/publish/adapters/github-pages.md` for the operation contract (
 
 ## What this skill must NOT do
 
-- Never run `publish.sh` / `delete.sh` from main — dispatch the subagent.
 - Never write to a non-configured repo.
-- Never re-dispatch the subagent after a `Refusal:` without surfacing first.
-- Never auto-fill `PUBLIC_CONFIRMED` / `OVERWRITE_CONFIRMED` without the user's explicit `Yes`.
+- Never auto-fill confirmation answers — every destructive gate needs an explicit user `Yes`.
+- Never run Phase E commits in parallel — the `PATCH refs/heads/<branch>` race produces spurious 422s.
+- Never invoke `delete.sh` — that's `unpublish`'s job.
