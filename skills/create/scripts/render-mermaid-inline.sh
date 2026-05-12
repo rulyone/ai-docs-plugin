@@ -80,21 +80,44 @@ for BLOCK in "$WORK_DIR"/block-*.mmd; do
   #   so on a tall window 70vh is far larger than the slide can fit.
   #   480px = slide_height(720) - top_padding(~80) - bottom_padding(~40)
   #         - title_height(~120) — leaves a safe body area for the diagram.
+  # Strip mmdc's existing style= attribute from the root <svg> opener BEFORE
+  # injecting ours. Skipping this leaves the tag with two style= attributes
+  # (HTML5 parse error). The browser drops one per spec, but the cascade
+  # misbehaves inside Marp's nested <foreignObject> context — observed
+  # symptom: mmdc's embedded <style> block surfaces as visible text on
+  # tall/narrow flowchart slides.
   sed -e 's/<?xml[^?]*?>//' \
       -e 's/ width="[^"]*"//' \
       -e 's/ height="[^"]*"//' \
+      -e 's/\(<svg [^>]*\) style="[^"]*"/\1/' \
       -e 's/<svg /<svg style="max-width:1100px;max-height:480px;width:auto;height:auto;display:block;margin:auto;" /' \
       "$SVG" > "${SVG}.cleaned"
-  mv "${SVG}.cleaned" "$SVG"
+  # Flatten the SVG to a single trimmed line. The second-pass awk wraps it
+  # in <div> (which IS in markdown-it's html_block tag list); bare <svg> is
+  # not, so any leading whitespace or internal newlines would let markdown-it
+  # parse the SVG as inline content and turn `*…*` pairs in mmdc's <style>
+  # (e.g. `.start>*{fill:#fff;}.end>*{...}`) into <em> emphasis tags that
+  # surface as visible italic CSS text on Marp slides.
+  tr '\n' ' ' < "${SVG}.cleaned" \
+    | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' \
+    > "${SVG}.flat"
+  mv "${SVG}.flat" "$SVG"
 done
 
-# Second pass: substitute placeholders with the rendered SVG content.
+# Second pass: substitute placeholders with the rendered SVG content. Each
+# SVG is wrapped in a <div> so markdown-it (used by Marp) treats it as an
+# html_block (CommonMark rule 6). Bare <svg> is NOT in the recognized block
+# tag list — without the <div> wrapper, markdown-it parses <svg>…</svg> as
+# inline content, wraps it in <p>, and processes `*…*` pairs inside as <em>
+# emphasis. mmdc's <style> block contains CSS like `.start>*{...}.end>*{...}`
+# which is exactly such a pair; the resulting <em> tags surface as visible
+# italic CSS text on the slide.
 awk -v dir="$WORK_DIR" '
   /^<!-- AIDOCS_MERMAID_BLOCK_[0-9]+ -->$/ {
     match($0, /[0-9]+/)
     n = substr($0, RSTART, RLENGTH)
     svg_path = dir "/block-" n ".svg"
-    while ((getline line < svg_path) > 0) print line
+    while ((getline line < svg_path) > 0) print "<div>" line "</div>"
     close(svg_path)
     next
   }

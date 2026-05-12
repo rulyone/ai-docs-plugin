@@ -99,6 +99,32 @@ MD
   ! echo "$svg_line" | grep -q ' height="'
 }
 
+@test "single block: strips mmdc's pre-existing style attribute before injecting ours" {
+  cat > in.md <<'MD'
+```mermaid
+flowchart LR
+  X --> Y
+```
+MD
+  # default_mmdc_stub emits an <svg ... style="background-color: white;" ...>,
+  # mirroring real mmdc output. Without an explicit strip step the preprocessor
+  # would inject a second style= attribute, leaving the opening tag with two
+  # of them — an HTML5 parse error that can cascade in nested <foreignObject>
+  # contexts (e.g. inside Marp slides) and surface the embedded <style> CSS
+  # block as visible text.
+  default_mmdc_stub
+  run "$SCRIPT" in.md out.md
+  [ "$status" -eq 0 ]
+  svg_line="$(grep '<svg ' out.md | head -1)"
+  # Exactly one style= attribute on the root <svg>.
+  style_count=$(echo "$svg_line" | grep -oE 'style="[^"]*"' | wc -l | tr -d ' ')
+  [ "$style_count" = "1" ]
+  # The surviving style is ours (Marp-fitting). mmdc's background-color rule
+  # was attached to the stripped attribute; verify it's gone.
+  echo "$svg_line" | grep -q 'max-width:1100px'
+  ! echo "$svg_line" | grep -q 'background-color: white'
+}
+
 @test "single block: injects Marp-fitting style on the opening <svg>" {
   cat > in.md <<'MD'
 ```mermaid
@@ -192,6 +218,63 @@ echo "<svg></svg>" > "$OUT"
   grep -qx 'mmdc' "$CALLS_LOG"
   grep -qx -- '-i' "$CALLS_LOG"
   grep -qx -- '-o' "$CALLS_LOG"
+}
+
+@test "wraps SVG in <div> so markdown-it recognizes it as html_block" {
+  cat > in.md <<'MD'
+```mermaid
+flowchart TD
+  A:::start --> B
+```
+MD
+  default_mmdc_stub
+  run "$SCRIPT" in.md out.md
+  [ "$status" -eq 0 ]
+  # CommonMark html_block rule 6 recognizes a small fixed list of block tags
+  # (div, figure, section, etc.). Bare <svg> is NOT in that list. Without a
+  # recognized wrapper, markdown-it treats <svg>...</svg> on a line as inline
+  # content and wraps it in <p>…</p>, which lets `*…*` pairs inside the SVG's
+  # <style> block (e.g. CSS like `.start>*{...}.end>*{...}`) become <em>
+  # emphasis. <div> IS in the list — wrapping every flattened SVG in <div>
+  # keeps the whole element in html_block mode.
+  grep -qE '^<div><svg .+</svg></div>$' out.md
+}
+
+@test "flattens SVG to a single line so Marp keeps it as one html_block" {
+  cat > in.md <<'MD'
+```mermaid
+flowchart TD
+  A:::start --> B
+  classDef start fill:#fff,stroke:#000
+```
+MD
+  # Stub mmdc with a MULTI-LINE SVG whose <style> block contains CSS asterisk
+  # selectors (`.start>*`, `.end>*`). If render-mermaid-inline.sh embeds the
+  # SVG with newlines into the markdown, markdown-it (used by Marp) can fall
+  # out of html_block mode on internal blank/structure lines and parse `*...*`
+  # pairs as emphasis — wrapping CSS in <em> tags. In Marp's nested
+  # foreignObject + XHTML slide context, those <em> tags render as visible
+  # italic CSS text on the slide. Observed live on a flowchart with classDef
+  # rules.
+  stub_bin npx '#!/bin/bash
+OUT=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then OUT="$a"; fi
+  prev="$a"
+done
+cat > "$OUT" <<SVG
+<?xml version="1.0"?>
+<svg id="my-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<style>#my-svg .start>*{fill:#fff;}#my-svg .end>*{fill:#000;}</style>
+<g><text>X</text></g>
+</svg>
+SVG
+'
+  run "$SCRIPT" in.md out.md
+  [ "$status" -eq 0 ]
+  # The whole SVG (opener through close) must be on a single line.
+  grep -qE '<svg .+</svg>' out.md
 }
 
 @test "fails loudly if mmdc itself fails" {
