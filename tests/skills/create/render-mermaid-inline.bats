@@ -304,3 +304,84 @@ exit 1
   run "$SCRIPT" in.md
   [ "$status" -ne 0 ]
 }
+
+@test "default profile (no flag) keeps deck-tuned style for backward compat" {
+  cat > in.md <<'MD'
+```mermaid
+flowchart LR
+  X --> Y
+```
+MD
+  default_mmdc_stub
+  run "$SCRIPT" in.md out.md
+  [ "$status" -eq 0 ]
+  svg_line="$(grep '<svg ' out.md | head -1)"
+  echo "$svg_line" | grep -q 'max-width:1100px'
+  echo "$svg_line" | grep -q 'max-height:480px'
+}
+
+@test "--profile deck injects deck-tuned style (1100×480 caps)" {
+  cat > in.md <<'MD'
+```mermaid
+flowchart LR
+  X --> Y
+```
+MD
+  default_mmdc_stub
+  run "$SCRIPT" --profile deck in.md out.md
+  [ "$status" -eq 0 ]
+  svg_line="$(grep '<svg ' out.md | head -1)"
+  echo "$svg_line" | grep -q 'max-width:1100px'
+  echo "$svg_line" | grep -q 'max-height:480px'
+}
+
+@test "--profile report uses container-flowing style (max-width:100%, no fixed height)" {
+  cat > in.md <<'MD'
+```mermaid
+flowchart LR
+  X --> Y
+```
+MD
+  default_mmdc_stub
+  run "$SCRIPT" --profile report in.md out.md
+  [ "$status" -eq 0 ]
+  svg_line="$(grep '<svg ' out.md | head -1)"
+  echo "$svg_line" | grep -q 'max-width:100%'
+  echo "$svg_line" | grep -q 'height:auto'
+  ! echo "$svg_line" | grep -q 'max-height:480px'
+}
+
+@test "--profile general uses the same container-flowing style as report" {
+  cat > in.md <<'MD'
+```mermaid
+flowchart LR
+  X --> Y
+```
+MD
+  default_mmdc_stub
+  run "$SCRIPT" --profile general in.md out.md
+  [ "$status" -eq 0 ]
+  svg_line="$(grep '<svg ' out.md | head -1)"
+  echo "$svg_line" | grep -q 'max-width:100%'
+  echo "$svg_line" | grep -q 'height:auto'
+}
+
+@test "--profile rejects unknown name" {
+  cat > in.md <<'MD'
+no mermaid here
+MD
+  run "$SCRIPT" --profile bogus in.md out.md
+  [ "$status" -ne 0 ]
+}
+
+@test "--profile flag tolerated before positionals" {
+  cat > in.md <<'MD'
+```mermaid
+flowchart LR
+  X --> Y
+```
+MD
+  default_mmdc_stub
+  run "$SCRIPT" --profile report in.md out.md
+  [ "$status" -eq 0 ]
+}

@@ -23,8 +23,28 @@
 
 set -euo pipefail
 
-INPUT="${1:?usage: render-mermaid-inline.sh <input.md> <output.md>}"
-OUTPUT="${2:?usage: render-mermaid-inline.sh <input.md> <output.md>}"
+PROFILE="deck"
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    --profile)
+      PROFILE="${2:?usage: --profile deck|report|general}"
+      shift 2
+      ;;
+    --) shift; break ;;
+    -*) echo "unknown flag: $1" >&2; exit 2 ;;
+    *) break ;;
+  esac
+done
+
+case "$PROFILE" in
+  deck)    SVG_STYLE='max-width:1100px;max-height:480px;width:auto;height:auto;display:block;margin:auto;' ;;
+  report)  SVG_STYLE='max-width:100%;height:auto;display:block;margin:1rem auto;' ;;
+  general) SVG_STYLE='max-width:100%;height:auto;display:block;margin:1rem auto;' ;;
+  *) echo "--profile: unknown value '$PROFILE' (want: deck|report|general)" >&2; exit 2 ;;
+esac
+
+INPUT="${1:?usage: render-mermaid-inline.sh [--profile NAME] <input.md> <output.md>}"
+OUTPUT="${2:?usage: render-mermaid-inline.sh [--profile NAME] <input.md> <output.md>}"
 
 WORK_DIR="$(mktemp -d -t ai-docs-mmd.XXXXXX)"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -90,7 +110,7 @@ for BLOCK in "$WORK_DIR"/block-*.mmd; do
       -e 's/ width="[^"]*"//' \
       -e 's/ height="[^"]*"//' \
       -e 's/\(<svg [^>]*\) style="[^"]*"/\1/' \
-      -e 's/<svg /<svg style="max-width:1100px;max-height:480px;width:auto;height:auto;display:block;margin:auto;" /' \
+      -e "s/<svg /<svg style=\"${SVG_STYLE}\" /" \
       "$SVG" > "${SVG}.cleaned"
   # Flatten the SVG to a single trimmed line. The second-pass awk wraps it
   # in <div> (which IS in markdown-it's html_block tag list); bare <svg> is
