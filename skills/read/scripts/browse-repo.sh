@@ -12,8 +12,17 @@ REPO="${1:?usage: browse-repo.sh <owner>/<repo>}"
 # on large repos and keeps browse mode interactively snappy.
 MAX_TITLES="${BROWSE_REPO_MAX_TITLES:-25}"
 
-# Single recursive tree fetch — cheap, one API call.
-TREE="$(gh api "repos/$REPO/git/trees/HEAD?recursive=1" --jq '.tree[] | select(.type=="blob" and (.path | endswith(".md"))) | .path' 2>/dev/null || true)"
+# Single recursive tree fetch — cheap, one API call. Capture gh's stderr so a
+# real failure (auth, 404, network) is distinguishable from a legitimately
+# empty repo. Swallowing the error and emitting "(no .md files found)" makes
+# debugging miserable.
+GH_STDERR="$(mktemp)"
+trap 'rm -f "$GH_STDERR"' EXIT
+if ! TREE="$(gh api "repos/$REPO/git/trees/HEAD?recursive=1" --jq '.tree[] | select(.type=="blob" and (.path | endswith(".md"))) | .path' 2>"$GH_STDERR")"; then
+  echo "browse-repo: gh api failed for $REPO" >&2
+  cat "$GH_STDERR" >&2
+  exit 1
+fi
 
 if [[ -z "$TREE" ]]; then
   echo "(no .md files found in $REPO)"

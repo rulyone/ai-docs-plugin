@@ -18,5 +18,14 @@ case "$SLUG" in
 esac
 
 OUT="/tmp/$SLUG"
-curl -fsSL --max-time 30 -o "$OUT" "$URL"
+
+# Download to a sibling tmpfile and only mv into place on success. Direct
+# `curl -o "$OUT"` would leave a partial /tmp/<slug>.md if the transfer
+# stalls or fails mid-stream, and a subsequent reader would see truncated
+# content. The tmpfile-then-mv pattern keeps "$OUT" either complete or
+# unchanged from any prior run.
+TMP_DOWNLOAD="$(mktemp -t "ai-docs-fetch.XXXXXX")"
+trap 'rm -f "$TMP_DOWNLOAD"' EXIT
+curl -fsSL --max-time 30 -o "$TMP_DOWNLOAD" "$URL"
+mv "$TMP_DOWNLOAD" "$OUT"
 echo "$OUT"

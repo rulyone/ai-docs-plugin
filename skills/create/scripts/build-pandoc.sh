@@ -25,7 +25,8 @@ CSS_SRC="$SCRIPT_DIR/../templates/report.css"
 # .md+.html pair convention that the publisher relies on, and matches the
 # spec's "Inline CSS minimal, at end of <head>" rule for AI-first docs.
 HEADER_INCLUDE="$(mktemp)"
-trap 'rm -f "$HEADER_INCLUDE"' EXIT
+LINK_INJECT_TMP=""
+trap 'rm -f "$HEADER_INCLUDE" "$LINK_INJECT_TMP"' EXIT
 { printf '<style>\n'; cat "$CSS_SRC"; printf '\n</style>\n'; } > "$HEADER_INCLUDE"
 
 # Pandoc renders to OUTPUT using TPL. The template references slug + alternate link.
@@ -41,11 +42,14 @@ pandoc "$INPUT" \
 
 # Defensive: ensure the AI-source link is present even if the template was customized.
 if ! grep -q 'rel="alternate" type="text/markdown"' "$OUTPUT"; then
-  TMP="$(mktemp)"
+  # Assign to LINK_INJECT_TMP so the EXIT trap (set above) cleans it up on
+  # awk/mv failure. Otherwise a failed run leaves a stray tmpfile in the
+  # system temp dir.
+  LINK_INJECT_TMP="$(mktemp)"
   awk -v slug="$SLUG" '
     /<\/head>/ { print "<link rel=\"alternate\" type=\"text/markdown\" href=\"" slug ".md\">"; print; next }
     { print }
-  ' "$OUTPUT" > "$TMP" && mv "$TMP" "$OUTPUT"
+  ' "$OUTPUT" > "$LINK_INJECT_TMP" && mv "$LINK_INJECT_TMP" "$OUTPUT"
 fi
 
 echo "$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"

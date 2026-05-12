@@ -52,6 +52,32 @@ esac
   [[ "$output" == *"(Title)"* ]]
 }
 
+@test "surfaces gh API failure instead of pretending the repo is empty" {
+  # gh fails (auth, 404, network) → must NOT print the empty-repo line and
+  # must exit nonzero. Previous behavior swallowed gh's exit + stderr via
+  # `|| true`, making auth/network errors indistinguishable from a real
+  # empty repo. That made debugging miserable.
+  stub_bin gh '#!/bin/bash
+echo "gh: HTTP 404: Not Found (https://api.github.com/repos/owner/missing-repo/git/trees/HEAD)" >&2
+exit 1
+'
+  run "$SCRIPT" "owner/missing-repo"
+  [ "$status" -ne 0 ]
+  [[ "$output" != *"no .md files found"* ]]
+  [[ "$output" == *"HTTP 404"* || "$stderr" == *"HTTP 404"* ]]
+}
+
+@test "still reports empty for repos that legitimately have no .md files" {
+  # gh succeeds but the --jq filter returns nothing (e.g., a repo with no
+  # .md files). This is NOT an error — keep emitting the informational line.
+  stub_bin gh '#!/bin/bash
+exit 0
+'
+  run "$SCRIPT" "owner/empty-ai-docs"
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"no .md files found"* ]]
+}
+
 @test "groups md files by top-level folder with H1 titles" {
   # Stub gh: emulate `gh api repos/<o>/<r>/git/trees/HEAD?recursive=1`
   # and `gh api repos/<o>/<r>/contents/<path> --jq .content`.

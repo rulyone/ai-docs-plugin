@@ -37,8 +37,11 @@ npx --yes @marp-team/marp-cli@latest "$SOURCE_FOR_MARP" --html -o "$OUTPUT"
 
 # Ensure the AI-source link is present (marp does not inject this by default).
 if ! grep -q 'rel="alternate" type="text/markdown"' "$OUTPUT"; then
-  # Insert the link before </head>
+  # Insert the link before </head>. Trap guarantees the staging tmpfile is
+  # removed even if awk or mv fails — otherwise a failed run leaves a stray
+  # tmpfile under the system temp dir.
   TMP="$(mktemp)"
+  trap 'rm -f "$TMP"' EXIT
   awk -v slug="$SLUG" '
     /<\/head>/ { print "<link rel=\"alternate\" type=\"text/markdown\" href=\"" slug ".md\">"; print; next }
     { print }

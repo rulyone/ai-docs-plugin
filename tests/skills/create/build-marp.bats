@@ -53,6 +53,39 @@ echo "<html><head><title>x</title></head><body><main>x</main></body></html>" > "
   [ "$status" -ne 0 ]
 }
 
+@test "cleans up awk-stage tmpfile if mv to output fails" {
+  cat > q2.md <<'MD'
+---
+marp: true
+---
+# Hello
+MD
+  # Pin the awk-stage tmpfile to a known location by stubbing mktemp. The
+  # script's no-mermaid happy path only calls mktemp once (for the awk fix),
+  # so a single canned response is sufficient.
+  AWK_TMP="$TMP_TEST_DIR/awk-stage.tmp"
+  export AWK_TMP
+  stub_bin mktemp '#!/bin/bash
+echo "'"$AWK_TMP"'"
+touch "'"$AWK_TMP"'"
+'
+  # Stub npx to produce HTML WITHOUT rel="alternate" so the awk-fix branch
+  # fires and a tmpfile is created.
+  stub_bin npx '#!/bin/bash
+while [[ "$#" -gt 0 ]]; do case "$1" in -o) OUT="$2"; shift 2 ;; *) shift ;; esac; done
+echo "<html><head><title>x</title></head><body><main>x</main></body></html>" > "$OUT"
+'
+  # Stub mv to fail, so the awk → mv chain leaves the tmpfile behind unless
+  # the script registers a trap-based cleanup.
+  stub_bin mv '#!/bin/bash
+echo "stub mv: refusing" >&2
+exit 1
+'
+  run "$SCRIPT" q2.md
+  [ "$status" -ne 0 ]
+  [ ! -f "$AWK_TMP" ]
+}
+
 @test "pre-renders mermaid blocks to inline SVG via mmdc when present" {
   cat > q2.md <<'MD'
 ---

@@ -38,6 +38,51 @@ exit 22
   [ "$status" -ne 0 ]
 }
 
+@test "does not leave a partial /tmp/<slug>.md when curl fails mid-write" {
+  # Pre-clean any leftover from prior runs.
+  rm -f /tmp/atomic-test.md
+  # Stub curl: write a partial body to the target, THEN fail. Without atomic
+  # mv, the partial file remains under /tmp/atomic-test.md and the next reader
+  # gets truncated content. With atomic mv, the partial stays in a tmpfile
+  # (or is cleaned up) and /tmp/atomic-test.md must not exist.
+  stub_bin curl '#!/bin/bash
+OUT=""
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf "partial body, network died\n" > "$OUT"
+exit 18
+'
+  run "$SCRIPT" "https://example.com/atomic-test.md"
+  [ "$status" -ne 0 ]
+  [ ! -f /tmp/atomic-test.md ]
+}
+
+@test "does not clobber an existing /tmp/<slug>.md when curl fails" {
+  printf "OLD CONTENT\n" > /tmp/atomic-keep.md
+  stub_bin curl '#!/bin/bash
+OUT=""
+while [[ "$#" -gt 0 ]]; do
+  case "$1" in
+    -o) OUT="$2"; shift 2 ;;
+    *) shift ;;
+  esac
+done
+printf "garbage\n" > "$OUT"
+exit 7
+'
+  run "$SCRIPT" "https://example.com/atomic-keep.md"
+  [ "$status" -ne 0 ]
+  # The pre-existing file's content must be preserved — atomic mv only fires
+  # on curl success.
+  [ -f /tmp/atomic-keep.md ]
+  grep -q '^OLD CONTENT$' /tmp/atomic-keep.md
+  rm -f /tmp/atomic-keep.md
+}
+
 @test "strips query string from slug" {
   cat > server.md <<'MD'
 # Q2
