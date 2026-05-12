@@ -7,9 +7,9 @@ A Claude Code plugin for authoring AI-friendly HTML documents (decks, reports, d
 | Skill | Triggers on | Result |
 |---|---|---|
 | `create` | "create a deck about…", "draft a report on…", "edit the X diagram in <slug>" | A paired `<slug>.md` (AI-friendly source) + `<slug>.html` (rendered) in your CWD |
-| `publish` | "publish it", "push to GitHub Pages", "update the published version" | One atomic commit to your ai-docs repo via the GitHub Trees API; live at `https://<you>.github.io/ai-docs/<path>` |
-| `unpublish` | "delete the deck", "unpublish my Q2 deck" | Atomic delete via the same Trees API; URL 404s after the next Pages build (~1–3 min) |
-| `read` | pasted ai-docs URL → "summarize this", "what's in this repo" | Reads the AI-friendly `.md` source directly, never loading the rendered HTML into the main conversation |
+| `publish` | "publish it", "push to GitHub Pages", "update the published version" | One atomic commit to your ai-docs repo; live at `https://<you>.github.io/<repo>/<path>` after the next Pages build (~1–3 min) |
+| `unpublish` | "delete the deck", "unpublish my Q2 deck" | Atomic delete; URL 404s after the next Pages build |
+| `read` | pasted ai-docs URL → "summarize this", "what's in this repo" | Reads the AI-friendly `.md` source directly, never loading rendered HTML into the main conversation |
 | `mermaid` | diagram requests | Mermaid syntax + diagram-type references (vendored from [WH-2099/mermaid-skill](https://github.com/WH-2099/mermaid-skill)) |
 
 ## Why a paired `.md` + `.html`?
@@ -26,19 +26,31 @@ In any project directory:
 > create a deck about our Q2 architecture review
 ```
 
-The `create` skill dispatches a subagent that drafts the markdown, renders it (MARP for decks, pandoc for reports, direct write for general HTML), and saves both files to your CWD. Mermaid diagrams are pre-rendered to inline SVG.
+You get `q2-architecture-review.md` + `q2-architecture-review.html` in CWD. Mermaid diagrams are pre-rendered to inline SVG so the HTML needs no client-side JS.
 
 ```
 > publish it
 ```
 
-The `publish` skill runs the first-time setup wizard (creates a GitHub Pages repo, persists scope-detected config), then commits the `.md` + `.html` pair as one atomic Trees-API commit. Live URL is surfaced before the commit lands so you can override the destination.
+First run prompts you to pick an existing GitHub repo or create one, then enables Pages and saves config. Subsequent runs go straight to a one-shot atomic commit. You see the live URL before the commit lands — last chance to override the destination.
 
 ```
 > summarize https://alice.github.io/ai-docs/decks/q2-review.html
 ```
 
-The `read` skill detects an ai-docs URL, fetches the paired `.md`, and feeds *that* to your conversation — not the styled HTML.
+The plugin fetches the paired `.md` instead of the rendered HTML, so your conversation context stays clean.
+
+```
+> what's in https://github.com/alice/ai-docs
+```
+
+Browse mode: lists every `.md` in the repo grouped by folder, with H1 titles.
+
+```
+> unpublish q2-review
+```
+
+Single confirm prompt, then one atomic delete. URL 404s after the next Pages build.
 
 ## Installation
 
@@ -54,20 +66,20 @@ Or symlink during development:
 ln -s "$(pwd)" ~/.claude/plugins/ai-docs
 ```
 
-Then start Claude Code in any directory. The plugin's hooks register on session start.
+Then start Claude Code in any directory. The plugin loads on session start.
 
 ### Prerequisites
 
 - **`gh` CLI** authenticated (`gh auth login`) — required for `publish` / `unpublish` / `read browse-mode`
-- **Node 18+** — required for `marp-cli` (decks). The build script uses `npx --yes @marp-team/marp-cli@latest` so a global install is optional
+- **Node 18+** — required for `marp-cli` (decks). Auto-fetched via `npx`
 - **`pandoc`** — required for reports (`brew install pandoc` on macOS, `apt-get install pandoc` on Debian/Ubuntu)
-- **`mmdc`** (mermaid-cli) — required for diagram pre-rendering. Auto-fetched via `npx -p @mermaid-js/mermaid-cli mmdc` on first build
+- **`mmdc`** (mermaid-cli) — required for diagram pre-rendering. Auto-fetched via `npx`
 
-If a prerequisite is missing or `gh` isn't authenticated, the `build-error-context` hook will inject the exact install/auth command into the next agent turn.
+If a prerequisite is missing or `gh` isn't authenticated, the plugin injects the exact install/auth command into the next agent turn.
 
 ## Configuration
 
-The setup wizard runs on first publish — no manual config needed. By default, the wizard saves to `~/.config/ai-docs/config.json` and that config applies to every project.
+The setup wizard runs on first publish — no manual config needed. By default, it saves to `~/.config/ai-docs/config.json` and applies to every project.
 
 To use a different repo for a specific project, create the marker directory and re-run publish from that project's root:
 
@@ -75,39 +87,16 @@ To use a different repo for a specific project, create the marker directory and 
 mkdir <project>/.ai-docs
 ```
 
-The wizard re-runs (no config yet at the marker) and saves to `<project>/.ai-docs/config.json` (auto-gitignored). Future publishes from anywhere inside that project read the project-scope config; other projects keep using the user-scope default.
-
-## Architecture
-
-- **Skills** (`skills/<name>/SKILL.md`) — front-door declarations that the orchestrator's skill loader matches on. Each skill dispatches a single agent.
-- **Agents** (`agents/*.md`) — own the workflow for a skill. Run inside their own context window so rendered HTML, intermediate edits, and build output stay out of the main conversation.
-- **Scripts** (`skills/<name>/scripts/*.sh`) — pure-bash, bats-tested. Every remote mutation goes through `gh api` (no local clone, no per-file commits — single atomic Trees API commits for publish/unpublish).
-- **Hooks** (`hooks/*.sh`) — register in `hooks/hooks.json`. Currently four:
-  - `auto-allow-plugin-reads.sh` (PreToolUse) — silences permission prompts for plugin-internal Reads.
-  - `auto-allow-plugin-scripts.sh` (PreToolUse) — same for plugin-internal Bash, with enriched `permissionDecision: "ask"` previews for destructive scripts (`publish.sh`, `delete.sh`, `setup-wizard.sh`).
-  - `build-error-context.sh` (PostToolUse) — install/auth hints for `marp` / `pandoc` / `gh` failures.
-  - `no-subagent-redispatch.sh` (PreToolUse Task) — structural deny on subagent re-dispatch after a paused subagent (orchestrator pause-contract enforcement).
-
-For the full design rationale, see the [design spec](docs/superpowers/specs/2026-05-03-ai-docs-creator-design.md). For the implementation breakdown, see the [implementation plan](docs/superpowers/plans/2026-05-03-ai-docs-plugin-implementation.md).
+The wizard re-runs and saves to `<project>/.ai-docs/config.json` (auto-gitignored). Future publishes from anywhere inside that project use the project-scope config; other projects keep the user-scope default.
 
 ## Testing
 
 ```bash
-# Shell + hook coverage (147 cases)
-bats tests/ -r
-
-# Static integrity drift checks (plugin manifest, agent name resolution, etc.)
-bats tests/integrity.bats
-
-# Lint
-shellcheck hooks/*.sh skills/*/scripts/*.sh
-
-# Agent SDK evals (vitest + @anthropic-ai/claude-agent-sdk)
-npm install
-npm run eval
+bats tests/ -r        # bash + hook coverage
+npm install && npm run eval   # SDK evals (hits Anthropic API)
 ```
 
-The bats and shellcheck commands run hermetically. The SDK evals hit the Anthropic API and cost a few cents per run. See [tests/README.md](tests/README.md) for the full eval-harness contract.
+See [tests/README.md](tests/README.md) for the full eval-harness contract.
 
 ## License
 
