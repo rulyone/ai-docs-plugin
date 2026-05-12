@@ -20,17 +20,32 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TPL="$SCRIPT_DIR/../templates/report.html"
 CSS_SRC="$SCRIPT_DIR/../templates/report.css"
 
+# If the source contains mermaid code blocks, pre-render them to inline SVG
+# via mmdc (mermaid-cli) before passing the markdown to pandoc. Same pattern
+# as build-marp.sh — keeps the build pipeline mermaid-aware for every doc
+# type. `--profile report` flows the SVG to the content column instead of
+# clipping it to Marp's slide dimensions.
+SOURCE_FOR_PANDOC="$INPUT"
+PRE_RENDERED=""
+PRE_RENDERED_BASE=""
+if grep -q '^```mermaid' "$INPUT"; then
+  PRE_RENDERED_BASE="$(mktemp -t ai-docs-pandoc.XXXXXX)"
+  PRE_RENDERED="${PRE_RENDERED_BASE}.md"
+  "$SCRIPT_DIR/render-mermaid-inline.sh" --profile report "$INPUT" "$PRE_RENDERED"
+  SOURCE_FOR_PANDOC="$PRE_RENDERED"
+fi
+
 # Inline report.css as a <style> block via pandoc's --include-in-header so the
 # rendered .html is fully self-contained (no sibling .css file). Keeps the
 # .md+.html pair convention that the publisher relies on, and matches the
 # spec's "Inline CSS minimal, at end of <head>" rule for AI-first docs.
 HEADER_INCLUDE="$(mktemp)"
 LINK_INJECT_TMP=""
-trap 'rm -f "$HEADER_INCLUDE" "$LINK_INJECT_TMP"' EXIT
+trap 'rm -f "$HEADER_INCLUDE" "$LINK_INJECT_TMP" "$PRE_RENDERED" "$PRE_RENDERED_BASE"' EXIT
 { printf '<style>\n'; cat "$CSS_SRC"; printf '\n</style>\n'; } > "$HEADER_INCLUDE"
 
 # Pandoc renders to OUTPUT using TPL. The template references slug + alternate link.
-pandoc "$INPUT" \
+pandoc "$SOURCE_FOR_PANDOC" \
   --from markdown --to html5 \
   --standalone \
   --toc --toc-depth=3 \
