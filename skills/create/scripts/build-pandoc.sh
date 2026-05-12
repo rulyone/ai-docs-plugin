@@ -27,10 +27,15 @@ CSS_SRC="$SCRIPT_DIR/../templates/report.css"
 # clipping it to Marp's slide dimensions.
 SOURCE_FOR_PANDOC="$INPUT"
 PRE_RENDERED=""
-PRE_RENDERED_BASE=""
+# Register cleanup BEFORE invoking render-mermaid-inline.sh — under set -e
+# an mmdc/preprocess failure would otherwise exit before any trap was set.
+trap 'rm -f "$PRE_RENDERED"' EXIT
 if grep -q '^```mermaid' "$INPUT"; then
-  PRE_RENDERED_BASE="$(mktemp -t ai-docs-pandoc.XXXXXX)"
-  PRE_RENDERED="${PRE_RENDERED_BASE}.md"
+  # Template includes the .md suffix directly. macOS BSD mktemp and GNU
+  # mktemp both expand the trailing X-block in place, so the resulting
+  # path always carries the .md extension — no extra tracking variable
+  # needed.
+  PRE_RENDERED="$(mktemp "${TMPDIR:-/tmp}/ai-docs-pandoc.XXXXXX.md")"
   "$SCRIPT_DIR/render-mermaid-inline.sh" --profile report "$INPUT" "$PRE_RENDERED"
   SOURCE_FOR_PANDOC="$PRE_RENDERED"
 fi
@@ -41,7 +46,7 @@ fi
 # spec's "Inline CSS minimal, at end of <head>" rule for AI-first docs.
 HEADER_INCLUDE="$(mktemp)"
 LINK_INJECT_TMP=""
-trap 'rm -f "$HEADER_INCLUDE" "$LINK_INJECT_TMP" "$PRE_RENDERED" "$PRE_RENDERED_BASE"' EXIT
+trap 'rm -f "$HEADER_INCLUDE" "$LINK_INJECT_TMP" "$PRE_RENDERED"' EXIT
 { printf '<style>\n'; cat "$CSS_SRC"; printf '\n</style>\n'; } > "$HEADER_INCLUDE"
 
 # Pandoc renders to OUTPUT using TPL. The template references slug + alternate link.

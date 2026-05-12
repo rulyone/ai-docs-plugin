@@ -98,7 +98,6 @@ flowchart LR
   X --> Y
 ```
 MD
-  # Stub mmdc to emit a minimal valid SVG.
   stub_bin npx '#!/bin/bash
 OUT=""
 prev=""
@@ -113,13 +112,13 @@ OUT=""
 while [[ "$#" -gt 0 ]]; do case "$1" in -o) OUT="$2"; shift 2 ;; *) shift ;; esac; done
 echo "<html><head><title>x</title><link rel=\"alternate\" type=\"text/markdown\" href=\"report.md\"></head><body><main>x</main></body></html>" > "$OUT"
 '
-  # Snapshot the temp dir before the build, run, and confirm no new
-  # ai-docs-pandoc.* tempfile lingers afterwards. This is more robust
-  # than trying to predict the exact mktemp path through the build's
-  # multiple mktemp callers.
-  before_count="$(ls "${TMPDIR:-/tmp}" 2>/dev/null | grep -c '^ai-docs-pandoc\.' || true)"
+  # Pin TMPDIR to the per-test sandbox so the count is over a directory
+  # this test fully owns. Avoids races/false-passes from other processes
+  # writing ai-docs-pandoc.* files in /tmp.
+  export TMPDIR="$TMP_TEST_DIR"
   run "$SCRIPT" report.md
   [ "$status" -eq 0 ]
-  after_count="$(ls "${TMPDIR:-/tmp}" 2>/dev/null | grep -c '^ai-docs-pandoc\.' || true)"
-  [ "$before_count" = "$after_count" ]
+  # No ai-docs-pandoc.* file should remain under the test's TMPDIR.
+  remaining="$(ls "$TMP_TEST_DIR" 2>/dev/null | grep -c '^ai-docs-pandoc\.' || true)"
+  [ "$remaining" = "0" ]
 }
