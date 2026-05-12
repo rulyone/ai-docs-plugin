@@ -21,11 +21,7 @@ Push a `.md` + `.html` pair to the configured GitHub Pages repo. Main thread own
 
 ## Repo boundary
 
-Publishes ONLY to the configured repo. Project-scope (`<proj>/.ai-docs/config.json`) overrides user-scope (`~/.config/ai-docs/config.json`) when present — walk-up matches the closest `.ai-docs/` marker dir from CWD. The skill refuses any non-configured repo.
-
-## Why no subagent
-
-After the F refactor moved user interaction to main and F1 moved unpublish discovery to main, the publisher subagent's remaining job was three bash calls per dispatch — `_config.sh read`, `find-remote.sh`, `publish.sh`. Every dispatch paid ~16k of subagent-context baseline; for a 9-slug batch that's ~300k tokens of pure overhead. All three scripts are auto-allowed by `auto-allow-plugin-scripts.sh`, and the destructive-confirmation gate already lives in the main-thread `AskUserQuestion` flow. The subagent added cost without protection. The skill body now executes the scripts directly.
+Publishes ONLY to the configured repo. Project-scope (`<proj>/.ai-docs/config.json`) overrides user-scope (`~/.config/ai-docs/config.json`) — walk-up matches closest `.ai-docs/` marker dir from CWD. Refuse any non-configured repo.
 
 ## Orchestration (main thread)
 
@@ -67,19 +63,18 @@ For each user-named slug. Multi-slug: issue Steps 1 and 4 as parallel Bash tool 
    else TYPE=general
    fi
    ```
-   The `.md` test matches both `marp: true` and `marp:` followed by an inline value. The `.html` test pins the report adapter's TOC sentinel that pandoc emits.
 
 2. **Map to folder:** `FOLDER=$(jq -r ".default_folders.<TYPE> // empty" "$CONFIG_PATH")`. Empty → STOP with "default_folders.<TYPE> missing from config — re-run setup or hand-edit `$CONFIG_PATH`".
 
-3. **Compute DEST_PATH:** `DATE=$(date -u +%Y-%m-%d)`. `DEST_PATH="$FOLDER/$DATE/<slug>"` (no extension). If the user supplied an explicit `DEST_PATH` (e.g. after an overwrite-resolve), use that instead.
+3. **Compute DEST_PATH:** `DATE=$(date -u +%Y-%m-%d)`. `DEST_PATH="$FOLDER/$DATE/<slug>"` (no extension). User-supplied `DEST_PATH` overrides.
 
 4. **Find remote hits:** `${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/find-remote.sh --repo "$REPO" --slug "<slug>"`. Each line is `path<TAB>sha`.
 
 5. **Classify hits:**
-   - **Collision** = hits whose path equals `<DEST_PATH>.md` OR `<DEST_PATH>.html` exactly. These are the files `publish.sh` will overwrite.
-   - **Stale** = hits matching the slug but NOT equal to `<DEST_PATH>.{md,html}`. Common after the legacy DEST_PATH-as-dir bug, or when republishing to a new date subfolder. These stay live at their old URL until explicitly unpublished.
+   - **Collision** = path equals `<DEST_PATH>.md` OR `<DEST_PATH>.html` exactly. Will be overwritten.
+   - **Stale** = matches slug but not the dest. Stays live until explicitly unpublished.
 
-6. **Compute needs_confirm set** for this slug:
+6. **Compute needs_confirm set:**
    - Add `public` if `VISIBILITY=public`.
    - Add `overwrite` if collision present.
    - May be empty.
@@ -88,7 +83,7 @@ For each user-named slug. Multi-slug: issue Steps 1 and 4 as parallel Bash tool 
 
 Iterate the union of `needs_confirm` sets across all slugs. Combine slugs into one `AskUserQuestion` per gate when their gate shape matches.
 
-- **`public` gate** → one prompt listing every public URL. Build the URL list **deterministically via bash** before constructing the question — do NOT retype URLs from memory or by enumerating slugs in prose. The LLM-as-orchestrator slips on long enumerations and silently duplicates entries; running a shell loop ensures the prompt body matches the action that follows:
+- **`public` gate** → one prompt listing every public URL. Build the URL list **via bash** (never enumerate from memory — slips duplicate entries):
 
   ```bash
   URLS=$(for s in "${SLUGS[@]}"; do
@@ -96,7 +91,7 @@ Iterate the union of `needs_confirm` sets across all slugs. Combine slugs into o
   done)
   ```
 
-  Then the `AskUserQuestion` body is `"Publishing to PUBLIC repo \`<repo>\`. N doc(s) will be world-readable at:\n${URLS}\nConfirm?"` — options `Yes, publish all N public`, `No, cancel`. No → "Publish cancelled.", STOP.
+  `AskUserQuestion` body: `"Publishing to PUBLIC repo \`<repo>\`. N doc(s) will be world-readable at:\n${URLS}\nConfirm?"` — options `Yes, publish all N public`, `No, cancel`. No → "Publish cancelled.", STOP.
 - **`overwrite` gate** → one prompt listing every collision: "Found existing remote copies at `<paths>`. Overwrite?" — options `Yes, overwrite all`, `No, different paths`, `Cancel`.
   - Yes → mark every collided slug as overwrite-approved.
   - Different paths → for each collided slug, `AskUserQuestion`: "New path for `<slug>`?" — **options (must provide ≥2):** `Use <TYPE>/<today>/<slug> (Recommended new-date subfolder)`, `Use clients/<slug>`. Auto-added `Other` lets the user type a fully-custom path. Update that slug's `DEST_PATH`, re-run Phase C step 4–6 for it (find-remote may have changed).
@@ -106,7 +101,7 @@ Cancel at any gate skips the entire batch — no partial publish.
 
 ### Phase E — commit (single bundled call)
 
-ALL slugs' pairs land in ONE `publish.sh` invocation. The Trees API accepts an arbitrary number of `--pair` entries; bundling them yields one commit, one Pages build, and one race-free PATCH for the whole batch.
+ALL slugs' pairs land in ONE `publish.sh` invocation (atomic + race-free).
 
 ```
 ${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/publish.sh \
@@ -117,19 +112,19 @@ ${CLAUDE_PLUGIN_ROOT}/skills/publish/scripts/publish.sh \
   ...
 ```
 
-Commit message format depends on batch size and verb mix:
+Commit message format:
 
-- N = 1, all-new: `Add <slug>`
+- N = 1, new: `Add <slug>`
 - N = 1, overwrite: `Update <slug>`
 - N > 1, all-new: `Add <N> docs: <slug1>, <slug2>, ...`
 - N > 1, all-overwrite: `Update <N> docs: <slug1>, <slug2>, ...`
 - N > 1, mixed: `Publish <N> docs: <slug1>, <slug2>, ...`
 
-Truncate the slug list at ~5 entries with `+<remaining> more` suffix if the message would exceed ~120 chars.
+Truncate slug list at ~5 entries with `+<remaining> more` suffix if message would exceed ~120 chars.
 
-`publish.sh` nonzero → surface stderr verbatim and STOP. The bundle is atomic: either every pair landed or none did, no partial state to clean up. Don't auto-retry; `publish.sh`'s internal one-shot retry already covers ref-race recovery.
+`publish.sh` nonzero → surface stderr verbatim and STOP. No auto-retry.
 
-Surface ONE success block for the whole batch:
+Surface ONE success block:
 
 ```
 Published <N> doc(s) to <repo> ([public]|[private]). Pages deploy: 1–3 min for first publish, ~1 min for updates.
@@ -147,13 +142,13 @@ If any slug's Phase C found `stale_paths`, append one informational line for tha
   Note: legacy copies still served at <stale-path-1>, <stale-path-2>. Run `/ai-docs:unpublish <slug>` to clean them up.
 ```
 
-## Multi-doc batching summary
+## Multi-doc cardinality
 
-- **Phase A** — once.
-- **Phase B** — once (only if missing).
-- **Phase C** — parallel-OK; bash detection + `find-remote.sh` calls fan out across slugs in a single assistant turn.
-- **Phase D** — combine across slugs when gate shape matches. One prompt per gate, not per slug.
-- **Phase E** — **one bundled `publish.sh` call** covering every slug's pairs. Not per-slug, not parallel.
+- Phase A: once.
+- Phase B: once (if missing config).
+- Phase C: parallel-OK across slugs (bash detection + `find-remote.sh` fan out in one turn).
+- Phase D: one prompt per gate, combined across slugs when shape matches.
+- Phase E: **one bundled `publish.sh`** for the whole batch.
 
 ## Path semantics
 
@@ -161,7 +156,7 @@ If any slug's Phase C found `stale_paths`, append one informational line for tha
 
 ## Adapter
 
-Defers to `skills/publish/adapters/github-pages.md` for the operation contract (`init`, `publish`, `delete`, `find`, `status`). v1 = GitHub Pages only.
+`skills/publish/adapters/github-pages.md` for `init` / `publish` / `delete` / `find` / `status` contract.
 
 ## What this skill must NOT do
 

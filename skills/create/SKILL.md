@@ -20,15 +20,15 @@ The orchestrator recognizes iteration when the user references a doc *type* (dec
 - "summarize this URL" → `read` skill
 - "make a diagram" (no doc context) → `mermaid` skill
 
-## Dual-purpose principle
+## Dual-purpose
 
-Every doc serves two audiences: AI consumers read the `.md` (clean structured markdown), human reviewers read the `.html` (styled rendering). Conventions that make HTML AI-friendly (semantic tags, no JS-rendered DOM, sane heading outlines) also make it good HTML — no tradeoff.
+AI consumers read `.md`; humans view `.html`. Use semantic tags, no JS-rendered DOM, sane heading outlines.
 
 ## Static-output constraints
 
-Plain HTML + markdown. No runtime, no server, no API endpoints (pre-rendered), no databases (inline data or fetch from a URL reachable at view time). If the request needs server-side logic, surface the constraint + offer (a) snapshot as static doc or (b) different tool.
+Plain HTML + markdown. No runtime, no server, no API endpoints, no databases (inline data or fetch from view-time-reachable URL). Server-side logic needed → surface constraint + offer (a) static snapshot or (b) different tool.
 
-**Hosting-neutral:** `create` doesn't publish. Visibility is the `publish` skill's concern. If sensitive content comes up, ask about publishing intent — don't refuse outright.
+**Hosting-neutral:** `create` doesn't publish. Visibility = `publish` skill's concern. Sensitive content → ask about publishing intent, don't refuse outright.
 
 ## Output convention
 
