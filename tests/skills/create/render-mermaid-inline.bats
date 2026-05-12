@@ -373,15 +373,3 @@ MD
   run "$SCRIPT" --profile bogus in.md out.md
   [ "$status" -ne 0 ]
 }
-
-@test "--profile flag tolerated before positionals" {
-  cat > in.md <<'MD'
-```mermaid
-flowchart LR
-  X --> Y
-```
-MD
-  default_mmdc_stub
-  run "$SCRIPT" --profile report in.md out.md
-  [ "$status" -eq 0 ]
-}

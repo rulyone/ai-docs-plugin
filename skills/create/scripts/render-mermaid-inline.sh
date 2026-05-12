@@ -27,7 +27,11 @@ PROFILE="deck"
 while [[ "$#" -gt 0 ]]; do
   case "$1" in
     --profile)
-      PROFILE="${2:?usage: --profile deck|report|general}"
+      if [ "$#" -lt 2 ]; then
+        echo "--profile: missing value (want: deck|report|general)" >&2
+        exit 2
+      fi
+      PROFILE="$2"
       shift 2
       ;;
     --) shift; break ;;
@@ -37,10 +41,16 @@ while [[ "$#" -gt 0 ]]; do
 done
 
 case "$PROFILE" in
-  deck)    SVG_STYLE='max-width:1100px;max-height:480px;width:auto;height:auto;display:block;margin:auto;' ;;
-  report)  SVG_STYLE='max-width:100%;height:auto;display:block;margin:1rem auto;' ;;
-  general) SVG_STYLE='max-width:100%;height:auto;display:block;margin:1rem auto;' ;;
-  *) echo "--profile: unknown value '$PROFILE' (want: deck|report|general)" >&2; exit 2 ;;
+  deck)
+    SVG_STYLE='max-width:1100px;max-height:480px;width:auto;height:auto;display:block;margin:auto;'
+    ;;
+  report|general)
+    SVG_STYLE='max-width:100%;height:auto;display:block;margin:1rem auto;'
+    ;;
+  *)
+    echo "--profile: unknown value '$PROFILE' (want: deck|report|general)" >&2
+    exit 2
+    ;;
 esac
 
 INPUT="${1:?usage: render-mermaid-inline.sh [--profile NAME] <input.md> <output.md>}"
