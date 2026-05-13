@@ -31,11 +31,13 @@ PRE_RENDERED=""
 # an mmdc/preprocess failure would otherwise exit before any trap was set.
 trap 'rm -f "$PRE_RENDERED"' EXIT
 if grep -q '^```mermaid' "$INPUT"; then
-  # Template includes the .md suffix directly. macOS BSD mktemp and GNU
-  # mktemp both expand the trailing X-block in place, so the resulting
-  # path always carries the .md extension — no extra tracking variable
-  # needed.
-  PRE_RENDERED="$(mktemp "${TMPDIR:-/tmp}/ai-docs-pandoc.XXXXXX.md")"
+  # BSD mktemp only substitutes the X-block when it's at the end of the
+  # template — `prefix.XXXXXX.md` would return the literal name on
+  # macOS and silently collide on the next invocation. Create the file
+  # with X's at the end, then rename to add the .md suffix.
+  PRE_RENDERED_TMP="$(mktemp "${TMPDIR:-/tmp}/ai-docs-pandoc.XXXXXX")"
+  PRE_RENDERED="${PRE_RENDERED_TMP}.md"
+  mv "$PRE_RENDERED_TMP" "$PRE_RENDERED"
   "$SCRIPT_DIR/render-mermaid-inline.sh" --profile report "$INPUT" "$PRE_RENDERED"
   SOURCE_FOR_PANDOC="$PRE_RENDERED"
 fi

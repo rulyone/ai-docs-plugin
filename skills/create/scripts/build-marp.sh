@@ -31,9 +31,14 @@ TMP_PROCESSED=""
 # an mmdc/preprocess failure would otherwise exit before any trap was set.
 trap 'rm -f "$TMP_PROCESSED"' EXIT
 if grep -q '^```mermaid' "$INPUT"; then
-  # Explicit template form (not `mktemp -t prefix`) keeps the .md suffix
-  # in the actual file mktemp creates, on both macOS BSD and GNU.
-  TMP_PROCESSED="$(mktemp "${TMPDIR:-/tmp}/ai-docs-marp.XXXXXX.md")"
+  # BSD mktemp only substitutes the X-block when it's at the end of the
+  # template — `prefix.XXXXXX.md` would return the literal name on
+  # macOS and silently collide on the next invocation. Create the file
+  # with X's at the end, then rename to add the .md suffix that marp-cli
+  # wants (it sniffs file extension to choose the parser).
+  TMP_PROCESSED_RAW="$(mktemp "${TMPDIR:-/tmp}/ai-docs-marp.XXXXXX")"
+  TMP_PROCESSED="${TMP_PROCESSED_RAW}.md"
+  mv "$TMP_PROCESSED_RAW" "$TMP_PROCESSED"
   "$HERE/render-mermaid-inline.sh" --profile deck "$INPUT" "$TMP_PROCESSED"
   SOURCE_FOR_MARP="$TMP_PROCESSED"
 fi

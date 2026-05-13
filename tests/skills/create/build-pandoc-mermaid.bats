@@ -89,6 +89,36 @@ echo "<html><head><title>x</title><link rel=\"alternate\" type=\"text/markdown\"
   [ -f report.html ]
 }
 
+@test "two consecutive invocations don't collide on the mermaid tempfile" {
+  cat > report.md <<'MD'
+# Hi
+
+```mermaid
+flowchart LR
+  X --> Y
+```
+MD
+  stub_bin npx '#!/bin/bash
+OUT=""
+prev=""
+for a in "$@"; do
+  if [ "$prev" = "-o" ]; then OUT="$a"; fi
+  prev="$a"
+done
+echo "<svg id=\"my-svg\"><text>x</text></svg>" > "$OUT"
+'
+  stub_bin pandoc '#!/bin/bash
+OUT=""
+while [[ "$#" -gt 0 ]]; do case "$1" in -o) OUT="$2"; shift 2 ;; *) shift ;; esac; done
+echo "<html><head><title>x</title><link rel=\"alternate\" type=\"text/markdown\" href=\"report.md\"></head><body><main>x</main></body></html>" > "$OUT"
+'
+  export TMPDIR="$TMP_TEST_DIR"
+  run "$SCRIPT" report.md
+  [ "$status" -eq 0 ]
+  run "$SCRIPT" report.md
+  [ "$status" -eq 0 ]
+}
+
 @test "cleans up the pre-render temp .md on success" {
   cat > report.md <<'MD'
 # Hi

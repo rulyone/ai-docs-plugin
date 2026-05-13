@@ -191,6 +191,49 @@ fi
   grep -q 'max-height:480px' q2.html
 }
 
+@test "two consecutive invocations don't collide on the mermaid tempfile" {
+  cat > q2.md <<'MD'
+---
+marp: true
+---
+# Hello
+
+```mermaid
+flowchart LR
+  X --> Y
+```
+MD
+  stub_bin npx '#!/bin/bash
+INPUT=""
+OUT=""
+HAS_INPUT_FLAG=false
+prev=""
+for a in "$@"; do
+  case "$a" in -i) HAS_INPUT_FLAG=true ;; esac
+  if [ "$prev" = "-o" ]; then OUT="$a"; fi
+  if [ "$prev" = "-i" ]; then INPUT="$a"; fi
+  prev="$a"
+done
+if $HAS_INPUT_FLAG; then
+  echo "<svg id=\"my-svg\"><text>x</text></svg>" > "$OUT"
+else
+  for a in "$@"; do
+    case "$a" in *.md) INPUT="$a"; break ;; esac
+  done
+  {
+    echo "<html><head><title>x</title></head><body><main>"
+    cat "$INPUT"
+    echo "</main></body></html>"
+  } > "$OUT"
+fi
+'
+  export TMPDIR="$TMP_TEST_DIR"
+  run "$SCRIPT" q2.md
+  [ "$status" -eq 0 ]
+  run "$SCRIPT" q2.md
+  [ "$status" -eq 0 ]
+}
+
 @test "does NOT invoke mmdc when source has no mermaid blocks" {
   cat > q2.md <<'MD'
 ---
