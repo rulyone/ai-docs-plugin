@@ -44,3 +44,18 @@ The `.md` is what AI tools will read — make it self-contained.
 ## Use the template
 
 Start from `${CLAUDE_PLUGIN_ROOT}/skills/create/templates/base.html` and substitute `{{TITLE}}`, `{{SLUG}}`, `{{CONTENT}}`. Then write the companion `.md` directly (no build step needed).
+
+## Diagrams (Mermaid)
+
+Write diagrams as fenced `` ```mermaid `` blocks in the `.md` companion, NOT as raw `<svg>` you author by hand. The builder pre-renders them via `render-mermaid-inline.sh --profile general` to a throwaway temp `.md`, then splices the resulting `<div><svg id="my-svg">…</svg></div>` line into the hand-written `.html` where the diagram belongs.
+
+````markdown
+```mermaid
+flowchart LR
+  Input --> Process --> Output
+```
+````
+
+This keeps the `.md` companion AI-friendly (fenced source preserved) while the `.html` carries the rendered SVG. Themes apply through `body svg#my-svg` selectors automatically.
+
+The fragment style is `max-width:100%; height:auto; display:block; margin:1rem auto` — the SVG flows with the surrounding container. Don't wrap the spliced `<div>` in additional containers or add CSS overrides; the theme CSS expects the structure unchanged.

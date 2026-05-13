@@ -44,6 +44,28 @@ If absent, the script extracts the first `# H1` for the page title.
 - The `<link rel="alternate" type="text/markdown">` pointing to the paired `.md` source
 - A `<style>` block in `<head>` containing `report.css` inlined verbatim (no sibling `.css` file is written)
 
+## Diagrams (Mermaid)
+
+For sequence diagrams, flowcharts, ER diagrams, state machines, etc., write a Mermaid code block — NOT ASCII art:
+
+````markdown
+```mermaid
+flowchart TD
+  Start --> Decision{Did it work?}
+  Decision -->|Yes| Done
+  Decision -->|No| Retry
+  Retry --> Decision
+```
+````
+
+`build-pandoc.sh` pre-renders each mermaid block to inline SVG via `mmdc` (`@mermaid-js/mermaid-cli`) BEFORE passing the markdown to pandoc — same build-time approach used for decks. The resulting HTML contains plain `<svg>` elements (no client-side JS) styled with `max-width:100%; height:auto` so the diagram flows with the content column.
+
+**Cost note:** mmdc's first run downloads Chromium (~150MB, cached after that). Subsequent renders are fast.
+
+**Dependency footprint:** `pandoc` plus `npx` (Node 18+). `mmdc` is fetched on demand by `npx -y`; the pre-processor itself is pure bash + awk + sed.
+
+**Themes apply automatically.** The shared `mermaid-overrides.css.tpl` targets `body svg#my-svg` selectors, so themed reports recolour mermaid diagrams without per-diagram tweaking.
+
 ## Build prerequisites
 
 - `pandoc` (assumed installed; install with `brew install pandoc` or your package manager)
