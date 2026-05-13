@@ -388,3 +388,67 @@ declared_agent_skill_refs() {
     return 1
   fi
 }
+
+@test "build-pandoc.sh wires the mermaid preprocessor" {
+  # Why: build-pandoc.sh must invoke render-mermaid-inline.sh on inputs
+  # that contain ```mermaid fences, otherwise pandoc emits
+  # <pre class="mermaid"><code>…</code></pre> and the diagram appears as
+  # raw text. Static check catches a regression that would otherwise
+  # only surface when a user tries a report with a diagram.
+  local script="$REPO_ROOT/skills/create/scripts/build-pandoc.sh"
+  [ -f "$script" ]
+  if ! grep -qE 'render-mermaid-inline\.sh' "$script"; then
+    echo "build-pandoc.sh does not invoke render-mermaid-inline.sh" >&2
+    return 1
+  fi
+  if ! grep -qE -- '--profile[[:space:]]+report' "$script"; then
+    echo "build-pandoc.sh invokes render-mermaid-inline.sh without --profile report" >&2
+    return 1
+  fi
+}
+
+@test "build-marp.sh passes --profile deck to the preprocessor" {
+  # Why: deck rendering relies on the 1100×480 px caps. The default in
+  # render-mermaid-inline.sh is deck today, but pinning the flag at the
+  # call site prevents a silent break if that default ever flips.
+  local script="$REPO_ROOT/skills/create/scripts/build-marp.sh"
+  [ -f "$script" ]
+  if ! grep -qE 'render-mermaid-inline\.sh' "$script"; then
+    echo "build-marp.sh does not invoke render-mermaid-inline.sh" >&2
+    return 1
+  fi
+  if ! grep -qE -- '--profile[[:space:]]+deck' "$script"; then
+    echo "build-marp.sh invokes render-mermaid-inline.sh without --profile deck" >&2
+    return 1
+  fi
+}
+
+@test "ai-docs-builder.md describes mermaid pre-render for general HTML" {
+  # Why: general HTML is hand-authored — the build script can't render
+  # mermaid on the agent's behalf. The agent must run render-mermaid-
+  # inline.sh and splice the SVG chunks into the .html. If this
+  # instruction is lost, general-HTML mermaid silently breaks again.
+  local agent="$REPO_ROOT/agents/ai-docs-builder.md"
+  [ -f "$agent" ]
+  if ! grep -qE 'render-mermaid-inline\.sh.+--profile[[:space:]]+general' "$agent"; then
+    echo "ai-docs-builder.md doesn't describe the general-HTML mermaid pre-render step" >&2
+    return 1
+  fi
+}
+
+@test "pandoc-reports.md and general-html.md document mermaid handling" {
+  # Why: silent recipes were the original symptom — users authored a
+  # mermaid block expecting it to render and got raw text instead. The
+  # recipes must point at the build pipeline so that gap is visible to
+  # any reader (human or LLM) BEFORE they hit the bug.
+  local pandoc_recipe="$REPO_ROOT/skills/create/recipes/pandoc-reports.md"
+  local general_recipe="$REPO_ROOT/skills/create/recipes/general-html.md"
+  if ! grep -qE -i 'mermaid' "$pandoc_recipe"; then
+    echo "pandoc-reports.md has no mermaid documentation" >&2
+    return 1
+  fi
+  if ! grep -qE -i 'mermaid' "$general_recipe"; then
+    echo "general-html.md has no mermaid documentation" >&2
+    return 1
+  fi
+}
