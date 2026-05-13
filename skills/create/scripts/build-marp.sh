@@ -27,9 +27,14 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 # cached after); subsequent renders are fast.
 SOURCE_FOR_MARP="$INPUT"
 TMP_PROCESSED=""
+# Register cleanup BEFORE invoking render-mermaid-inline.sh — under set -e
+# an mmdc/preprocess failure would otherwise exit before any trap was set.
+trap 'rm -f "$TMP_PROCESSED"' EXIT
 if grep -q '^```mermaid' "$INPUT"; then
-  TMP_PROCESSED="$(mktemp -t ai-docs-marp.XXXXXX).md"
-  "$HERE/render-mermaid-inline.sh" "$INPUT" "$TMP_PROCESSED"
+  # Explicit template form (not `mktemp -t prefix`) keeps the .md suffix
+  # in the actual file mktemp creates, on both macOS BSD and GNU.
+  TMP_PROCESSED="$(mktemp "${TMPDIR:-/tmp}/ai-docs-marp.XXXXXX.md")"
+  "$HERE/render-mermaid-inline.sh" --profile deck "$INPUT" "$TMP_PROCESSED"
   SOURCE_FOR_MARP="$TMP_PROCESSED"
 fi
 
@@ -41,13 +46,11 @@ if ! grep -q 'rel="alternate" type="text/markdown"' "$OUTPUT"; then
   # removed even if awk or mv fails — otherwise a failed run leaves a stray
   # tmpfile under the system temp dir.
   TMP="$(mktemp)"
-  trap 'rm -f "$TMP"' EXIT
+  trap 'rm -f "$TMP" "$TMP_PROCESSED"' EXIT
   awk -v slug="$SLUG" '
     /<\/head>/ { print "<link rel=\"alternate\" type=\"text/markdown\" href=\"" slug ".md\">"; print; next }
     { print }
   ' "$OUTPUT" > "$TMP" && mv "$TMP" "$OUTPUT"
 fi
-
-[ -n "$TMP_PROCESSED" ] && rm -f "$TMP_PROCESSED"
 
 echo "$(cd "$(dirname "$OUTPUT")" && pwd)/$(basename "$OUTPUT")"

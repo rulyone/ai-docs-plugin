@@ -142,6 +142,55 @@ fi
   grep -q 'data-rendered-by-stub="true"' q2.html
 }
 
+@test "passes --profile deck so deck-tuned SVG style ends up in the rendered HTML" {
+  cat > q2.md <<'MD'
+---
+marp: true
+---
+# Hello
+
+```mermaid
+flowchart LR
+  X --> Y
+```
+MD
+  # Stub npx for both mmdc (has `-i`) and marp (no `-i`).
+  stub_bin npx '#!/bin/bash
+INPUT=""
+OUT=""
+HAS_INPUT_FLAG=false
+prev=""
+for a in "$@"; do
+  case "$a" in -i) HAS_INPUT_FLAG=true ;; esac
+  if [ "$prev" = "-o" ]; then OUT="$a"; fi
+  if [ "$prev" = "-i" ]; then INPUT="$a"; fi
+  prev="$a"
+done
+if $HAS_INPUT_FLAG; then
+  cat > "$OUT" <<SVG
+<?xml version="1.0"?>
+<svg id="my-svg" width="200" height="100" viewBox="0 0 200 100"><g/></svg>
+SVG
+else
+  for a in "$@"; do
+    case "$a" in *.md) INPUT="$a"; break ;; esac
+  done
+  {
+    echo "<html><head><title>x</title></head><body><main>"
+    cat "$INPUT"
+    echo "</main></body></html>"
+  } > "$OUT"
+fi
+'
+  run "$SCRIPT" q2.md
+  [ "$status" -eq 0 ]
+  # Deck-tuned style must end up in the rendered HTML. We pin the
+  # behaviour (not the literal flag) so render-mermaid-inline.sh
+  # changing its default value can'\''t silently break deck rendering.
+  grep -q 'max-width:1100px' q2.html
+  grep -q 'max-height:480px' q2.html
+}
+
 @test "does NOT invoke mmdc when source has no mermaid blocks" {
   cat > q2.md <<'MD'
 ---
