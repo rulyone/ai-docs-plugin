@@ -103,16 +103,22 @@ fi
 PARENT_TREE_SHA="$(gh api "repos/$REPO/git/commits/$PARENT_SHA" --jq '.tree.sha')"
 
 # 4. Create a blob per file; collect tree items as JSON.
+# Stream base64 to a tempfile rather than through `jq --arg`. Argv has a
+# hard cap (macOS ARG_MAX ≈ 1MB for argv+env) and ~789K source files
+# overflow it once base64-inflated, surfacing as "Argument list too long".
+# `--rawfile` reads from disk and bypasses argv entirely.
 TREE_ITEMS_JSON='[]'
+TMP_B64="$(mktemp "${TMPDIR:-/tmp}/publish-b64.XXXXXX")"
+trap 'rm -f "$TMP_B64"' EXIT
 n=${#SRCS[@]}
 i=0
 while (( i < n )); do
   src="${SRCS[i]}"
   dest="${DESTS[i]}"
-  B64="$(b64_encode_file "$src")"
+  b64_encode_file "$src" > "$TMP_B64"
 
-  BLOB_BODY="$(jq -n --arg c "$B64" '{content:$c, encoding:"base64"}')"
-  BLOB_SHA="$(printf '%s' "$BLOB_BODY" | gh api "repos/$REPO/git/blobs" -X POST --input - --jq '.sha')"
+  BLOB_SHA="$(jq -n --rawfile c "$TMP_B64" '{content:$c, encoding:"base64"}' \
+    | gh api "repos/$REPO/git/blobs" -X POST --input - --jq '.sha')"
   [[ -n "$BLOB_SHA" ]] || { echo "blob create failed for $src" >&2; exit 1; }
 
   TREE_ITEMS_JSON="$(jq --arg p "$dest" --arg s "$BLOB_SHA" \
