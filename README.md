@@ -10,6 +10,7 @@ A Claude Code plugin for authoring AI-friendly HTML documents (decks, reports, d
 | `publish` | "publish it", "push to GitHub Pages", "update the published version" | One atomic commit to your ai-docs repo; live at `https://<you>.github.io/<repo>/<path>` after the next Pages build (~1–3 min) |
 | `unpublish` | "delete the deck", "unpublish my Q2 deck" | Atomic delete; URL 404s after the next Pages build |
 | `read` | pasted ai-docs URL → "summarize this", "what's in this repo" | Reads the AI-friendly `.md` source directly, never loading rendered HTML into the main conversation |
+| `theme` | "apply forest-canopy to my deck", "what themes are available?", "remove the theme" | Injects a `<style data-ai-docs-theme="<slug>">` block + marker into the rendered `.html`; `.md` source untouched. 10 themes ship by default. |
 | `mermaid` | diagram requests | Mermaid syntax + diagram-type references (vendored from [WH-2099/mermaid-skill](https://github.com/WH-2099/mermaid-skill)) |
 
 ## Why a paired `.md` + `.html`?
@@ -51,6 +52,12 @@ Browse mode: lists every `.md` in the repo grouped by folder, with H1 titles.
 ```
 
 Single confirm prompt, then one atomic delete. URL 404s after the next Pages build.
+
+```
+> apply midnight-galaxy to my Q2 deck
+```
+
+Theme is a post-build CSS injection — the `.md` source stays untouched. A `<!-- ai-docs-theme: midnight-galaxy -->` marker is written into the `.html` so future edits preserve the theme without re-asking. Ask "what themes are available?" for the full list.
 
 ## Installation
 

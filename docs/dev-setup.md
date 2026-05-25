@@ -16,7 +16,7 @@ Or from anywhere, pass the absolute path to your local clone:
 claude --plugin-dir /path/to/your/clone/of/ai-docs-plugin
 ```
 
-The plugin's skills appear under the `ai-docs` namespace. Verify with `/skills` — `mermaid` (and any other skills added in later phases) should be listed.
+The plugin's skills appear under the `ai-docs` namespace. Verify with `/skills` — `create`, `publish`, `unpublish`, `read`, `theme`, and `mermaid` should all be listed.
 
 To make this less repetitive, alias it in your shell (substitute your own clone path):
 

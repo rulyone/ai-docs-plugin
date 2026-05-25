@@ -4,6 +4,37 @@ All notable changes to this plugin will be documented in this file.
 
 ## [Unreleased]
 
+### Added — `theme` skill: 10 visual themes with marker-driven persistence
+
+- **New sibling skill `ai-docs:theme`** applies, swaps, or strips a visual theme on a built `.html` via post-build CSS injection. Themes live in `skills/theme/themes/<slug>.{md,css}` (10 ship by default: `arctic-frost`, `botanical-garden`, `desert-rose`, `forest-canopy`, `golden-hour`, `midnight-galaxy`, `modern-minimalist`, `ocean-depths`, `sunset-boulevard`, `tech-innovation`).
+- **`apply-theme.sh`** resolves `var(--theme-*)` tokens to literal hex (sidesteps SVG `<foreignObject>` var() resolution gaps), concatenates the per-theme `.css` with the shared `mermaid-overrides.css.tpl`, and injects a `<style data-ai-docs-theme="<slug>">` block plus a `<!-- ai-docs-theme: <slug> -->` marker immediately before `</head>`. Idempotent (re-apply same theme = one marker + one block), swap-safe (different theme cleanly replaces), `--strip` removes both. Refuses to act on `.html` without a `</head>` tag. `.md` source is never touched.
+- **`get-theme.sh`** scrapes the marker so the builder agent re-applies the active theme on iteration without re-asking the user (`agents/ai-docs-builder.md` Step 6.5 already wired by `d41389a`).
+- **`list-themes.sh`** emits a markdown table of every theme with palette swatches, used by the `create` skill's theme picker and surfaced verbatim on "what themes are available?".
+- **Shared `mermaid-overrides.css.tpl`** targets `section svg#my-svg` (Marp decks) AND `body svg#my-svg` (reports + general HTML) so every doc-type recolors mermaid diagrams under the active theme. Covers flowcharts, sequence diagrams, mindmaps/timelines, sankey, quadrant, gantt — every mmdc-emitted selector category got a per-theme palette mapping.
+- **47 new tests** pin the contract: 28 bats in `tests/skills/theme/` (apply, get, list, integration), 4 integrity assertions (`.md`/`.css` pair coupling, required tokens per theme, SKILL description enumerates every slug, override template targets load-bearing selectors), 1 auto-allow hook test (theme scripts pass the path-based gate).
+
+### Added — mermaid pre-render across all three doc types
+
+- **`render-mermaid-inline.sh` gains `--profile {deck|report|general}` flag.** Default `deck` keeps the 1100×480 px caps that fit a Marp slide; `report` and `general` emit `max-width:100%; height:auto` so the SVG flows with the surrounding container instead of being clipped to slide dimensions.
+- **`build-pandoc.sh` now pre-renders mermaid blocks before pandoc.** Same shim pattern as `build-marp.sh`: if the source contains ```` ```mermaid ```` fences, run the preprocessor on a temp `.md` first, then feed the rewritten file to pandoc. Without this, pandoc emitted `<pre class="mermaid"><code>…</code></pre>` and the user saw the diagram source as raw text instead of a rendered diagram.
+- **`build-marp.sh` passes `--profile deck` explicitly.** No behavior change today — `deck` is the script's default — but pinning the flag at the call site documents intent and guards against a future default-flip silently breaking deck rendering.
+- **`agents/ai-docs-builder.md` Step 6 Phase B' (general DOC_TYPE)** runs the preprocessor on the authored `.md` to a temp path and splices the resulting `<div><svg id="my-svg">…</svg></div>` blocks into the hand-written `.html` body. The `.md` companion stays fenced so AI consumers still get the diagram source.
+- **Recipes (`pandoc-reports.md`, `general-html.md`)** now document the build-time render path explicitly — previously authors wrote a mermaid block expecting it to "just work" and got raw text instead.
+- **4 new integrity tests** catch silent drift in any of the three doc-type paths.
+- **BSD `mktemp` X-block-mid-template bug** also fixed under this batch — macOS `mktemp` only substitutes when the X-block is at the end of the template, so `prefix.XXXXXX.md` returned the literal name and silently collided on re-invocation. Create with X's at the end, then rename to add the `.md` suffix.
+
+### Changed — `create` skill picks theme via `AskUserQuestion` before builder dispatch
+
+- **New theme picker block in `skills/create/SKILL.md`** fires before dispatching `ai-docs-builder` on creation (not on iteration — the builder scrapes the active theme from the existing `.html` marker and reuses it). Skipped also when BRIEF already names a theme slug.
+- Picker surfaces 4 options: `None — un-themed`, `Modern Minimalist`, `Forest Canopy`, `Midnight Galaxy`. The remaining 7 themes are reachable via "Other" input; unknown "Other" input → re-prompt with the slug list or run `list-themes.sh` and ask again, never silently fall back.
+- Resolved choice flows into BRIEF as `THEME: <slug-or-none>`, which the builder's Step 6.5 applies via `apply-theme.sh` after the `.html` is built.
+- Each recipe (`general-html.md`, `marp-decks.md`, `pandoc-reports.md`) gains a Theming section explaining what themes affect for that doc-type and warning against hand-writing theme CSS into the `.md` (e.g. via Marp `style:` frontmatter) — themes live in `.html` only.
+
+### Fixed — `publish.sh` no longer dies on large source files with "Argument list too long"
+
+- `jq --arg c "$B64"` passed the base64-encoded blob through argv. On macOS `ARG_MAX` is ~1MB for argv+env combined, so a ~789K source file (which inflates to ~1.05MB once base64-encoded) overflowed and the publish loop died with "Argument list too long" on the first oversized file in the batch.
+- Switched to `jq --rawfile c <tempfile>`, which reads the blob from disk — no argv pressure regardless of blob size. The tempfile is allocated up front with `mktemp` and cleaned via the `EXIT` trap so a mid-loop failure still tidies up.
+
 ### Added — destructive-script confirmation gate at hook level (defense in depth)
 
 - **`auto-allow-plugin-scripts.sh` now gates `publish.sh` / `delete.sh` on an in-transcript affirmative AskUserQuestion answer.** A live manual test caught the main-thread orchestrator skipping `publish/SKILL.md` Phase D under an "auto / no stop" session directive — the prose-only contract was bypassable. Auto-mode Claude Code installs catch this at the auto-mode classifier layer (the trace's `Denied by auto mode classifier` is what saved us); default-mode installs don't, leaving the bypass exploitable.
