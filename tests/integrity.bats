@@ -452,3 +452,114 @@ declared_agent_skill_refs() {
     return 1
   fi
 }
+
+@test "every themes/<slug>.md has a matching themes/<slug>.css" {
+  # Why: apply-theme.sh looks up themes by `themes/<slug>.css`, but the user-
+  # facing list-themes.sh and SKILL.md descriptions walk `themes/<slug>.md`.
+  # A theme advertised in the .md catalog but missing its .css would surface
+  # as "unknown theme" when the user picks it. Pin the pair-coupling.
+  local themes_dir="$REPO_ROOT/skills/theme/themes"
+  [ -d "$themes_dir" ] || skip "no theme skill installed"
+
+  local missing=""
+  for md in "$themes_dir"/*.md; do
+    [ -f "$md" ] || continue
+    local slug; slug="$(basename "$md" .md)"
+    if [ ! -f "$themes_dir/$slug.css" ]; then
+      missing="$missing $slug"
+    fi
+  done
+  for css in "$themes_dir"/*.css; do
+    [ -f "$css" ] || continue
+    local slug; slug="$(basename "$css" .css)"
+    if [ ! -f "$themes_dir/$slug.md" ]; then
+      missing="$missing $slug(.css orphan)"
+    fi
+  done
+  if [ -n "$missing" ]; then
+    echo "theme .md/.css pair coupling broken for:$missing" >&2
+    return 1
+  fi
+}
+
+@test "every themes/<slug>.css declares the required theme + mermaid tokens" {
+  # Why: the shared mermaid-overrides.css.tpl uses var(--theme-*) and
+  # var(--mermaid-section-N) tokens. A theme that forgets one of these tokens
+  # ships with broken mermaid overrides (the var() falls back to its default,
+  # usually browser-black/white, which clashes with the theme palette).
+  # Pinning the canonical token list catches this before a manual smoke.
+  local themes_dir="$REPO_ROOT/skills/theme/themes"
+  [ -d "$themes_dir" ] || skip "no theme skill installed"
+
+  local required="--theme-bg --theme-fg --theme-accent --theme-muted --theme-rule --theme-code-bg --mermaid-section-1 --mermaid-section-2 --mermaid-section-3 --mermaid-section-4"
+
+  local bad=""
+  for css in "$themes_dir"/*.css; do
+    [ -f "$css" ] || continue
+    local slug; slug="$(basename "$css" .css)"
+    for tok in $required; do
+      if ! grep -qF -- "$tok:" "$css"; then
+        bad="$bad
+  $slug missing $tok"
+      fi
+    done
+  done
+  if [ -n "$bad" ]; then
+    echo "theme(s) missing required CSS custom properties:" >&2
+    echo "$bad" >&2
+    return 1
+  fi
+}
+
+@test "theme SKILL.md description names every theme slug" {
+  # Why: Claude Code's skill loader keyword-matches on description (per the
+  # same study cited in the create-skill description test). If theme/SKILL.md
+  # advertises only "themes" generically, prompts like "apply forest-canopy"
+  # silently miss the skill. Force the description to enumerate every slug.
+  local skill="$REPO_ROOT/skills/theme/SKILL.md"
+  [ -f "$skill" ] || skip "no theme skill installed"
+
+  local desc
+  desc="$(awk '
+    BEGIN { c=0 }
+    /^---$/ { c++; if (c==2) exit; next }
+    c==1 && /^description:/ { sub(/^description:[[:space:]]*/, ""); print }
+  ' "$skill")"
+  [ -n "$desc" ] || { echo "no description: in theme/SKILL.md frontmatter" >&2; return 1; }
+
+  local themes_dir="$REPO_ROOT/skills/theme/themes"
+  local missing=""
+  for md in "$themes_dir"/*.md; do
+    [ -f "$md" ] || continue
+    local slug; slug="$(basename "$md" .md)"
+    if ! printf '%s' "$desc" | grep -qF -- "$slug"; then
+      missing="$missing $slug"
+    fi
+  done
+  if [ -n "$missing" ]; then
+    echo "theme/SKILL.md description does not mention slug(s):$missing" >&2
+    echo "Current description: $desc" >&2
+    return 1
+  fi
+}
+
+@test "theme shared mermaid override template targets the load-bearing selectors" {
+  # Why: mmdc embeds <style> rules inside each <svg> with #my-svg !important.
+  # Our shared template beats them via `section svg#my-svg` (specificity bump)
+  # + !important. If a refactor accidentally drops the section/body prefix or
+  # the #my-svg id, the override loses specificity and the diagrams revert to
+  # mmdc's default palette while the rest of the deck recolors. The bug is
+  # visible only in browser smoke tests — pin the contract here.
+  local tpl="$REPO_ROOT/skills/theme/templates/mermaid-overrides.css.tpl"
+  [ -f "$tpl" ] || skip "no theme skill installed"
+
+  # Must target #my-svg (mmdc's default svg id) AND use section/body ancestor.
+  grep -q 'section svg#my-svg' "$tpl" || { echo "template missing 'section svg#my-svg' selector" >&2; return 1; }
+  grep -q 'body svg#my-svg' "$tpl" || { echo "template missing 'body svg#my-svg' selector — general/report HTML won't theme" >&2; return 1; }
+  # Must include !important on at least the node fill selector.
+  grep -qE 'fill:[[:space:]]*var\(--theme-bg\)[[:space:]]*!important' "$tpl" \
+    || { echo "template missing !important on --theme-bg fill — specificity won't beat mmdc" >&2; return 1; }
+  # Sequence diagrams use inline fill= attrs; class selector + !important is
+  # what beats them. Verify rect.actor is targeted.
+  grep -q 'rect.actor' "$tpl" || { echo "template missing rect.actor selector — sequence diagrams won't theme" >&2; return 1; }
+}

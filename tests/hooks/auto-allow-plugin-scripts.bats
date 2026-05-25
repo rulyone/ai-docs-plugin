@@ -368,3 +368,23 @@ write_transcript_with_user_text() {
   [ "$status" -eq 0 ]
   [[ "$output" == *'"permissionDecision":"allow"'* ]]
 }
+
+@test "auto-approves theme scripts (apply-theme, get-theme, list-themes)" {
+  # Theme scripts are local-only mutations of a single .html file (or
+  # read-only in the case of get-theme + list-themes). They don't touch
+  # shared state, can't escape CWD, and are governed by the same path-
+  # based allow as build-marp.sh. Pin the contract.
+  mkdir -p "$CLAUDE_PLUGIN_ROOT/skills/theme/scripts"
+  for s in apply-theme.sh get-theme.sh list-themes.sh; do
+    echo "#!/bin/bash" > "$CLAUDE_PLUGIN_ROOT/skills/theme/scripts/$s"
+    chmod +x "$CLAUDE_PLUGIN_ROOT/skills/theme/scripts/$s"
+  done
+
+  for s in apply-theme.sh get-theme.sh list-themes.sh; do
+    cmd="$CLAUDE_PLUGIN_ROOT/skills/theme/scripts/$s ./deck.html forest-canopy"
+    input="{\"tool_input\":{\"command\":\"$cmd\"}}"
+    run bash -c "echo '$input' | '$SCRIPT'"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'"permissionDecision":"allow"'* ]] || { echo "theme script $s did not auto-allow" >&2; return 1; }
+  done
+}
