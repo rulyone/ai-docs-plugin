@@ -70,3 +70,9 @@ flowchart TD
 
 - `pandoc` (assumed installed; install with `brew install pandoc` or your package manager)
 - `build-pandoc.sh` inlines `report.css` into the rendered `.html` via pandoc's `--include-in-header`, so each report ships as a single `.html` (plus its `.md` source) — the publisher's `.md`+`.html` pair convention holds and there's no third file to ship with each report
+
+## Theming
+
+Visual themes live in the sibling `ai-docs:theme` skill. The `create` orchestrator asks the user to pick one (or "None") before dispatch; the builder applies the choice at Step 6.5 after `build-pandoc.sh` produces `<slug>.html`.
+
+Reports use the same theme files as decks — each theme's `.css` declares `body { background-color: ... }` selectors that pandoc's `<main>` + `<aside id="toc">` layout absorbs. The `report.css` (loaded via `--include-in-header`) and the theme `<style>` block (injected before `</head>`) coexist in the same `<head>`; the theme has higher cascade priority because it comes later. The `.md` source stays untouched.

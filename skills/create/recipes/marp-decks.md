@@ -62,3 +62,13 @@ Use `---` on its own line to separate slides. Don't use `---` inside frontmatter
 
 - Node 18+ (`marp-cli` requires it)
 - No global install needed — `npx --yes @marp-team/marp-cli@latest` runs the latest published version per call
+
+## Theming
+
+Visual themes live in the sibling `ai-docs:theme` skill. The `create` orchestrator asks the user to pick one (or "None") before dispatch; the builder applies the choice at Step 6.5 after `build-marp.sh` produces `<slug>.html`.
+
+How themes interact with this recipe:
+
+- **Marp built-in `theme:` frontmatter** (e.g. `theme: default | gaia | uncover`) still controls Marp's base CSS. Leave it as `default` unless you have a specific reason — visual themes overlay on top of it.
+- **Do NOT add a `style:` frontmatter block** to the `.md` to "carry" a theme. Themes write to `.html` only via `apply-theme.sh`; the marker `<!-- ai-docs-theme: <slug> -->` injected before `</head>` is the source of truth, and the builder re-reads it on iteration to preserve the theme across rebuilds.
+- **Mermaid diagrams absorb the theme automatically.** The shared `mermaid-overrides.css.tpl` targets every mmdc-emitted selector category (flowchart nodes/edges/labels, sequence actors + message lines, mindmap section--N classes). No per-diagram tweaking needed.

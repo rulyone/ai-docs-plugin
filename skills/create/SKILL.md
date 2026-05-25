@@ -37,6 +37,27 @@ Plain HTML + markdown. No runtime, no server, no API endpoints, no databases (in
 
 Slug = short kebab-case derived from brief.
 
+## Theme picker (creation only)
+
+**Skip entirely on iteration** — the builder scrapes the active theme from the existing `.html` marker and reuses it. Skip also if BRIEF already names a theme slug (e.g. "create a forest-canopy deck about X") — that intent is already captured.
+
+Otherwise, **before dispatching the builder**, fire `AskUserQuestion`:
+
+> "Pick a visual theme for this `<DOC_TYPE>`?"
+
+Options (exactly 4):
+
+1. `None — un-themed`
+2. `Modern Minimalist (clean, neutral)`
+3. `Forest Canopy (organic, grounded)`
+4. `Midnight Galaxy (dark, cosmic)`
+
+The user can pick "Other" to type any of the remaining 7 slugs: `arctic-frost`, `botanical-garden`, `desert-rose`, `golden-hour`, `ocean-depths`, `sunset-boulevard`, `tech-innovation`. Unknown "Other" input → either re-prompt with the slug list in the question body, OR run `${CLAUDE_PLUGIN_ROOT}/skills/theme/scripts/list-themes.sh` and ask again with the surfaced table — never silently fall back.
+
+The picker fires for every DOC_TYPE (deck, report, general) so users discover themes regardless of what they're authoring.
+
+Embed the resolved choice in BRIEF as `THEME: <slug>` (or `THEME: none`). The builder reads it at Step 6.5.
+
 ## Dispatch
 
 Invoke `ai-docs-builder` via Task. Do NOT write files yourself.
@@ -47,9 +68,10 @@ subagent_type: "ai-docs:ai-docs-builder"
 prompt: |
   BRIEF: <user's request verbatim + any clarifications>
   DOC_TYPE: deck | report | general    # only if classified already
+  THEME: <slug-or-none>                # only if theme picker ran or BRIEF named one
 ```
 
-For iteration, include the existing file's path or slug in BRIEF (`BRIEF: edit ./login-flow.md to remove the invalid path`). Step 0 of the builder detects iteration from iteration-verb + path/slug. Do NOT pre-Read the existing `.md` from main — let the subagent do it.
+For iteration, include the existing file's path or slug in BRIEF (`BRIEF: edit ./login-flow.md to remove the invalid path`). Step 0 of the builder detects iteration from iteration-verb + path/slug. Do NOT pre-Read the existing `.md` from main — let the subagent do it. Do NOT run the theme picker on iteration — the builder handles theme persistence via the `<!-- ai-docs-theme: -->` marker in the existing `.html`.
 
 ## After the agent returns
 
