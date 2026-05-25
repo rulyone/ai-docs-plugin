@@ -41,18 +41,22 @@ Slug = short kebab-case derived from brief.
 
 **Skip entirely on iteration** — the builder scrapes the active theme from the existing `.html` marker and reuses it. Skip also if BRIEF already names a theme slug (e.g. "create a forest-canopy deck about X") — that intent is already captured.
 
-Otherwise, **before dispatching the builder**, fire `AskUserQuestion`:
+Otherwise, **before dispatching the builder**, fire `AskUserQuestion` with the exact shape below — the question text MUST end with the 7-slug list so the "Other" path is discoverable to the user. Do not paraphrase it; the slug enumeration is the load-bearing part.
 
-> "Pick a visual theme for this `<DOC_TYPE>`?"
+```
+question: "Pick a visual theme for this <DOC_TYPE>? Other 7 themes via 'Other': arctic-frost, botanical-garden, desert-rose, golden-hour, ocean-depths, sunset-boulevard, tech-innovation."
+header:   "Theme pick"
+multiSelect: false
+options:
+  1. label: "None — un-themed",         description: "Skip theming. base.html and Marp/pandoc defaults govern visuals."
+  2. label: "Modern Minimalist",        description: "Clean, neutral palette. Best for technical content."
+  3. label: "Forest Canopy",            description: "Organic, grounded greens. Best for sustainability or outdoor topics."
+  4. label: "Midnight Galaxy",          description: "Dark cosmic palette. Best for evening presentations and dark-mode demos."
+```
 
-Options (exactly 4):
+The four chips are mutually exclusive. `AskUserQuestion` auto-provides "Other" — do NOT declare it as a fifth option (it errors out with maxItems=4). Users picking "Other" type any of the 7 slugs named in the question text.
 
-1. `None — un-themed`
-2. `Modern Minimalist (clean, neutral)`
-3. `Forest Canopy (organic, grounded)`
-4. `Midnight Galaxy (dark, cosmic)`
-
-The user can pick "Other" to type any of the remaining 7 slugs: `arctic-frost`, `botanical-garden`, `desert-rose`, `golden-hour`, `ocean-depths`, `sunset-boulevard`, `tech-innovation`. Unknown "Other" input → either re-prompt with the slug list in the question body, OR run `${CLAUDE_PLUGIN_ROOT}/skills/theme/scripts/list-themes.sh` and ask again with the surfaced table — never silently fall back.
+Unknown "Other" input → re-prompt with the same question (the slug list is already in the body), OR run `${CLAUDE_PLUGIN_ROOT}/skills/theme/scripts/list-themes.sh` and surface the table above the re-prompt. Never silently fall back to un-themed.
 
 The picker fires for every DOC_TYPE (deck, report, general) so users discover themes regardless of what they're authoring.
 
