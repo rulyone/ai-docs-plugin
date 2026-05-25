@@ -1,0 +1,63 @@
+/* Tech Innovation — sharp / technical. Electric cyan on slate. */
+:root, body, section {
+  --theme-bg: #0f172a;
+  --theme-fg: #f1f5f9;
+  --theme-accent: #06b6d4;
+  --theme-muted: #475569;
+  --theme-rule: #06b6d4;
+  --theme-code-bg: rgba(6, 182, 212, 0.18);
+  --mermaid-section-1: #06b6d4;
+  --mermaid-section-2: #67e8f9;
+  --mermaid-section-3: #0e7490;
+  --mermaid-section-4: #a5f3fc;
+}
+
+body {
+  background-color: var(--theme-bg);
+  color: var(--theme-fg);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+section {
+  background-color: var(--theme-bg) !important;
+  color: var(--theme-fg) !important;
+  font-family: 'Inter', -apple-system, sans-serif !important;
+}
+h1, h2, h3, h4, h5, h6,
+section h1, section h2, section h3, section h4, section h5, section h6 {
+  font-family: 'JetBrains Mono', 'Fira Code', 'Inter', monospace;
+  color: var(--theme-fg) !important;
+  font-weight: 600;
+}
+section h1, body > main h1 {
+  border-bottom: 2px solid var(--theme-accent);
+  padding-bottom: 0.2em;
+}
+section.lead h1 { border-bottom: none; }
+
+strong { color: var(--theme-accent) !important; }
+em { color: var(--theme-accent) !important; }
+blockquote {
+  border-left: 4px solid var(--theme-accent) !important;
+  color: var(--theme-fg) !important;
+  background: rgba(6, 182, 212, 0.10) !important;
+  padding: 0.5em 1em !important;
+}
+a { color: var(--theme-accent) !important; }
+code {
+  background: var(--theme-code-bg) !important;
+  color: var(--theme-accent) !important;
+  font-family: 'JetBrains Mono', 'Fira Code', monospace;
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+}
+pre, pre code {
+  background: rgba(0, 0, 0, 0.40) !important;
+  color: var(--theme-fg) !important;
+  border-left: 3px solid var(--theme-accent);
+}
+ul li::marker, ol li::marker { color: var(--theme-accent) !important; }
+hr { border-color: var(--theme-muted) !important; }
+table th { background: var(--theme-accent) !important; color: var(--theme-bg) !important; }
+table td { border-color: var(--theme-muted) !important; }
+section header, section footer { color: var(--theme-accent) !important; }
+section::after { color: var(--theme-accent) !important; }

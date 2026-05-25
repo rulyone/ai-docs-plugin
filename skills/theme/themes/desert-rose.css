@@ -1,0 +1,62 @@
+/* Desert Rose — warm / earthy. Terracotta + sand + dusty rose. */
+:root, body, section {
+  --theme-bg: #fdf4ec;
+  --theme-fg: #4a2c1a;
+  --theme-accent: #c47557;
+  --theme-muted: #d4a5a5;
+  --theme-rule: #c47557;
+  --theme-code-bg: rgba(196, 117, 87, 0.14);
+  --mermaid-section-1: #c47557;
+  --mermaid-section-2: #d4a5a5;
+  --mermaid-section-3: #8b4513;
+  --mermaid-section-4: #e6c89f;
+}
+
+body {
+  background-color: var(--theme-bg);
+  color: var(--theme-fg);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+section {
+  background-color: var(--theme-bg) !important;
+  color: var(--theme-fg) !important;
+  font-family: 'Inter', -apple-system, sans-serif !important;
+}
+h1, h2, h3, h4, h5, h6,
+section h1, section h2, section h3, section h4, section h5, section h6 {
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  color: var(--theme-fg) !important;
+}
+section h1, body > main h1 {
+  border-bottom: 3px solid var(--theme-accent);
+  padding-bottom: 0.2em;
+}
+section.lead h1 { border-bottom: none; }
+
+strong { color: var(--theme-fg) !important; }
+em { color: var(--theme-accent) !important; }
+blockquote {
+  border-left: 4px solid var(--theme-accent) !important;
+  color: var(--theme-fg) !important;
+  background: rgba(196, 117, 87, 0.10) !important;
+  padding: 0.5em 1em !important;
+  font-style: italic;
+}
+a { color: var(--theme-accent) !important; }
+code {
+  background: var(--theme-code-bg) !important;
+  color: var(--theme-fg) !important;
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+}
+pre, pre code {
+  background: rgba(74, 44, 26, 0.06) !important;
+  color: var(--theme-fg) !important;
+  border-left: 3px solid var(--theme-accent);
+}
+ul li::marker, ol li::marker { color: var(--theme-accent) !important; }
+hr { border-color: var(--theme-muted) !important; }
+table th { background: var(--theme-accent) !important; color: var(--theme-bg) !important; }
+table td { border-color: var(--theme-muted) !important; }
+section header, section footer { color: var(--theme-accent) !important; }
+section::after { color: var(--theme-accent) !important; }

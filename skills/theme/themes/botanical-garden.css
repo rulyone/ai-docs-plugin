@@ -1,0 +1,62 @@
+/* Botanical Garden — verdant / lush. Emerald + moss + peach. */
+:root, body, section {
+  --theme-bg: #fdf9f3;
+  --theme-fg: #1e3a2b;
+  --theme-accent: #5c8a5a;
+  --theme-muted: #e8a87c;
+  --theme-rule: #5c8a5a;
+  --theme-code-bg: rgba(92, 138, 90, 0.14);
+  --mermaid-section-1: #5c8a5a;
+  --mermaid-section-2: #8db38b;
+  --mermaid-section-3: #2d5f3f;
+  --mermaid-section-4: #e8a87c;
+}
+
+body {
+  background-color: var(--theme-bg);
+  color: var(--theme-fg);
+  font-family: 'Lora', Georgia, serif;
+}
+section {
+  background-color: var(--theme-bg) !important;
+  color: var(--theme-fg) !important;
+  font-family: 'Lora', Georgia, serif !important;
+}
+h1, h2, h3, h4, h5, h6,
+section h1, section h2, section h3, section h4, section h5, section h6 {
+  font-family: 'Playfair Display', Georgia, serif;
+  color: var(--theme-fg) !important;
+}
+section h1, body > main h1 {
+  border-bottom: 3px solid var(--theme-accent);
+  padding-bottom: 0.2em;
+}
+section.lead h1 { border-bottom: none; }
+
+strong { color: var(--theme-fg) !important; }
+em { color: var(--theme-accent) !important; font-style: italic; }
+blockquote {
+  border-left: 4px solid var(--theme-muted) !important;
+  color: var(--theme-fg) !important;
+  background: rgba(92, 138, 90, 0.10) !important;
+  padding: 0.5em 1em !important;
+  font-style: italic;
+}
+a { color: var(--theme-accent) !important; }
+code {
+  background: var(--theme-code-bg) !important;
+  color: var(--theme-fg) !important;
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+}
+pre, pre code {
+  background: rgba(30, 58, 43, 0.06) !important;
+  color: var(--theme-fg) !important;
+  border-left: 3px solid var(--theme-accent);
+}
+ul li::marker, ol li::marker { color: var(--theme-muted) !important; }
+hr { border-color: var(--theme-muted) !important; }
+table th { background: var(--theme-accent) !important; color: var(--theme-bg) !important; }
+table td { border-color: var(--theme-muted) !important; }
+section header, section footer { color: var(--theme-accent) !important; }
+section::after { color: var(--theme-accent) !important; }

@@ -1,0 +1,62 @@
+/* Modern Minimalist — clean / neutral. Black + white + single blue accent. */
+:root, body, section {
+  --theme-bg: #ffffff;
+  --theme-fg: #0a0a0a;
+  --theme-accent: #2563eb;
+  --theme-muted: #9ca3af;
+  --theme-rule: #e5e7eb;
+  --theme-code-bg: rgba(37, 99, 235, 0.08);
+  --mermaid-section-1: #2563eb;
+  --mermaid-section-2: #60a5fa;
+  --mermaid-section-3: #1e40af;
+  --mermaid-section-4: #93c5fd;
+}
+
+body {
+  background-color: var(--theme-bg);
+  color: var(--theme-fg);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+section {
+  background-color: var(--theme-bg) !important;
+  color: var(--theme-fg) !important;
+  font-family: 'Inter', -apple-system, sans-serif !important;
+}
+h1, h2, h3, h4, h5, h6,
+section h1, section h2, section h3, section h4, section h5, section h6 {
+  font-family: 'Inter', -apple-system, sans-serif;
+  color: var(--theme-fg) !important;
+  font-weight: 600;
+}
+section h1, body > main h1 {
+  border-bottom: 2px solid var(--theme-rule);
+  padding-bottom: 0.2em;
+}
+section.lead h1 { border-bottom: none; }
+
+strong { color: var(--theme-fg) !important; }
+em { color: var(--theme-fg) !important; font-style: italic; }
+blockquote {
+  border-left: 3px solid var(--theme-muted) !important;
+  color: var(--theme-fg) !important;
+  background: rgba(0, 0, 0, 0.03) !important;
+  padding: 0.5em 1em !important;
+}
+a { color: var(--theme-accent) !important; }
+code {
+  background: var(--theme-code-bg) !important;
+  color: var(--theme-fg) !important;
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+}
+pre, pre code {
+  background: rgba(0, 0, 0, 0.04) !important;
+  color: var(--theme-fg) !important;
+  border-left: 3px solid var(--theme-muted);
+}
+ul li::marker, ol li::marker { color: var(--theme-accent) !important; }
+hr { border-color: var(--theme-rule) !important; }
+table th { background: var(--theme-fg) !important; color: var(--theme-bg) !important; }
+table td { border-color: var(--theme-rule) !important; }
+section header, section footer { color: var(--theme-muted) !important; }
+section::after { color: var(--theme-muted) !important; }

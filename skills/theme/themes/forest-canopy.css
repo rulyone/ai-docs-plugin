@@ -1,0 +1,72 @@
+/* Forest Canopy — organic / grounded. Sage + olive + ivory. */
+:root, body, section {
+  --theme-bg: #faf9f6;
+  --theme-fg: #2d4a2b;
+  --theme-accent: #7d8471;
+  --theme-muted: #a4ac86;
+  --theme-rule: #7d8471;
+  --theme-code-bg: rgba(164, 172, 134, 0.18);
+  --mermaid-section-1: #7d8471;
+  --mermaid-section-2: #a4ac86;
+  --mermaid-section-3: #4a6741;
+  --mermaid-section-4: #c3cda5;
+}
+
+body {
+  background-color: var(--theme-bg);
+  color: var(--theme-fg);
+  font-family: 'FreeSans', 'Helvetica Neue', Arial, sans-serif;
+}
+section {
+  background-color: var(--theme-bg) !important;
+  color: var(--theme-fg) !important;
+  font-family: 'FreeSans', 'Helvetica Neue', Arial, sans-serif !important;
+}
+
+h1, h2, h3, h4, h5, h6,
+section h1, section h2, section h3, section h4, section h5, section h6 {
+  font-family: 'FreeSerif', 'Georgia', serif;
+  color: var(--theme-fg) !important;
+}
+section h1, body > main h1 {
+  border-bottom: 3px solid var(--theme-rule);
+  padding-bottom: 0.2em;
+}
+section.lead h1 { border-bottom: none; }
+
+strong { color: var(--theme-fg) !important; }
+em { color: var(--theme-accent) !important; font-style: italic; }
+
+blockquote {
+  border-left: 4px solid var(--theme-accent) !important;
+  color: var(--theme-fg) !important;
+  background: rgba(164, 172, 134, 0.18) !important;
+  padding: 0.5em 1em !important;
+  font-style: italic;
+}
+
+a { color: var(--theme-accent) !important; }
+
+code {
+  background: var(--theme-code-bg) !important;
+  color: var(--theme-fg) !important;
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+}
+pre, pre code {
+  background: rgba(45, 74, 43, 0.06) !important;
+  color: var(--theme-fg) !important;
+  border-left: 3px solid var(--theme-accent);
+}
+
+ul li::marker, ol li::marker { color: var(--theme-accent) !important; }
+hr { border-color: var(--theme-muted) !important; }
+
+table th {
+  background: var(--theme-accent) !important;
+  color: var(--theme-bg) !important;
+}
+table td { border-color: var(--theme-muted) !important; }
+
+section header, section footer { color: var(--theme-accent) !important; }
+section::after { color: var(--theme-accent) !important; }

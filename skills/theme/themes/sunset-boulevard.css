@@ -1,0 +1,63 @@
+/* Sunset Boulevard — vibrant / cinematic. Orange + magenta + purple. */
+:root, body, section {
+  --theme-bg: #fff5f0;
+  --theme-fg: #451a35;
+  --theme-accent: #e91e63;
+  --theme-muted: #ff7e5f;
+  --theme-rule: #e91e63;
+  --theme-code-bg: rgba(233, 30, 99, 0.10);
+  --mermaid-section-1: #e91e63;
+  --mermaid-section-2: #ff7e5f;
+  --mermaid-section-3: #8e24aa;
+  --mermaid-section-4: #ffab91;
+}
+
+body {
+  background-color: var(--theme-bg);
+  color: var(--theme-fg);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+section {
+  background-color: var(--theme-bg) !important;
+  color: var(--theme-fg) !important;
+  font-family: 'Inter', -apple-system, sans-serif !important;
+}
+h1, h2, h3, h4, h5, h6,
+section h1, section h2, section h3, section h4, section h5, section h6 {
+  font-family: 'Inter', -apple-system, sans-serif;
+  color: var(--theme-fg) !important;
+  font-weight: 700;
+}
+section h1, body > main h1 {
+  border-bottom: 3px solid var(--theme-accent);
+  padding-bottom: 0.2em;
+}
+section.lead h1 { border-bottom: none; }
+
+strong { color: var(--theme-accent) !important; }
+em { color: var(--theme-muted) !important; }
+blockquote {
+  border-left: 4px solid var(--theme-muted) !important;
+  color: var(--theme-fg) !important;
+  background: rgba(255, 126, 95, 0.12) !important;
+  padding: 0.5em 1em !important;
+  font-style: italic;
+}
+a { color: var(--theme-accent) !important; }
+code {
+  background: var(--theme-code-bg) !important;
+  color: var(--theme-fg) !important;
+  padding: 0.1em 0.3em;
+  border-radius: 3px;
+}
+pre, pre code {
+  background: rgba(69, 26, 53, 0.06) !important;
+  color: var(--theme-fg) !important;
+  border-left: 3px solid var(--theme-accent);
+}
+ul li::marker, ol li::marker { color: var(--theme-accent) !important; }
+hr { border-color: var(--theme-muted) !important; }
+table th { background: var(--theme-accent) !important; color: var(--theme-bg) !important; }
+table td { border-color: var(--theme-muted) !important; }
+section header, section footer { color: var(--theme-accent) !important; }
+section::after { color: var(--theme-accent) !important; }
