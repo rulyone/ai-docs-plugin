@@ -4,6 +4,8 @@ All notable changes to this plugin will be documented in this file.
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-05-25
+
 ### Added — `theme` skill: 10 visual themes with marker-driven persistence
 
 - **New sibling skill `ai-docs:theme`** applies, swaps, or strips a visual theme on a built `.html` via post-build CSS injection. Themes live in `skills/theme/themes/<slug>.{md,css}` (10 ship by default: `arctic-frost`, `botanical-garden`, `desert-rose`, `forest-canopy`, `golden-hour`, `midnight-galaxy`, `modern-minimalist`, `ocean-depths`, `sunset-boulevard`, `tech-innovation`).
