@@ -8,6 +8,9 @@ Thumbs.db
 *.swp
 *~
 
+# Local Claude Code state
+.claude/
+
 # Bats / shellcheck
 .bats-tmp/
 
