@@ -61,13 +61,29 @@ Theme is a post-build CSS injection — the `.md` source stays untouched. A `<!-
 
 ## Installation
 
-This plugin is not yet listed on a marketplace. Install manually:
+Add the marketplace, then install the plugin. From inside Claude Code:
 
-```bash
-git clone <repo-url> ~/.claude/plugins/ai-docs
+```
+/plugin marketplace add quantumentangled-dev/quantumentangled-marketplace
+/plugin install ai-docs@quantumentangled
 ```
 
-Or symlink during development:
+Or non-interactively:
+
+```bash
+claude plugin marketplace add quantumentangled-dev/quantumentangled-marketplace
+claude plugin install ai-docs@quantumentangled
+```
+
+### Manual install (development)
+
+For plugin development against a local checkout:
+
+```bash
+git clone git@github.com:quantumentangled-dev/ai-docs-plugin.git ~/.claude/plugins/ai-docs
+```
+
+Or symlink your working tree:
 
 ```bash
 ln -s "$(pwd)" ~/.claude/plugins/ai-docs
