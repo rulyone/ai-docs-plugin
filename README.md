@@ -2,6 +2,46 @@
 
 A Claude Code plugin for authoring AI-friendly HTML documents (decks, reports, dashboards) and publishing them to GitHub Pages — all via natural-language interactions.
 
+## How it works
+
+Heavy work (building docs, fetching pages) runs in isolated subagents so your main conversation context stays small. Each document is a paired `.md` (AI-friendly source) + `.html` (rendered for humans); other AI tools read the small `.md` instead of the big `.html`.
+
+```mermaid
+sequenceDiagram
+    actor You
+    box rgb(50,0,100) Main thread — context stays small
+        participant Main as Claude
+    end
+    box rgb(0,50,100) Subagents — own isolated context
+        participant Builder as ai-docs-builder
+        participant Reader as ai-docs-reader
+    end
+    participant GitHub
+    actor Teammate
+
+    You->>Main: "create a deck about Q2"
+    Main->>Builder: dispatch (just the brief)
+    Note over Builder: writes q2.md (source for AI)<br/>builds q2.html (for humans)<br/>renders diagrams, applies theme
+    Builder-->>Main: "done" (one line)
+    Main-->>You: both files saved locally
+
+    You->>Main: "publish it"
+    Note over Main: small payload —<br/>no subagent needed
+    Main->>GitHub: upload q2.md + q2.html
+    GitHub-->>Main: commit SHA
+    Main-->>You: live link
+
+    Teammate->>Main: "summarize this link"
+    Main->>Reader: dispatch URL
+    Reader->>GitHub: fetch q2.html (~100 KB)
+    Note over Reader: big HTML stays inside<br/>subagent — never touches<br/>main context
+    Reader->>GitHub: fetch q2.md (~3 KB)
+    GitHub-->>Reader: markdown
+    Reader-->>Main: "/tmp/q2.md" (one line)
+    Main->>Main: reads small q2.md
+    Main-->>Teammate: summary
+```
+
 ## What it does
 
 | Skill | Triggers on | Result |
